@@ -16,31 +16,14 @@
  */
 
 
-import { convertBackendtoFrontendGraphParams } from "../components/taskpanes/Graph/graphUtils"
-import { AnalysisData, GraphDataBackend, GraphDataDict, GraphParamsBackend, PublicInterfaceVersion, SheetData, UserProfile } from "../types"
-import MitoAPI from "./api"
-import { notebookGetArgs, notebookOverwriteAnalysisToReplayToMitosheetCall, notebookWriteAnalysisToReplayToMitosheetCall, notebookWriteCodeSnippetCell, notebookWriteGeneratedCodeToCell } from "./notebook/extensionUtils"
+import {
+    AnalysisData,
+    MitoAPI,
+    PublicInterfaceVersion, SheetData, UserProfile,
+    isInJupyterLab, isInJupyterNotebook
+} from "../mito";
+import { notebookGetArgs, notebookOverwriteAnalysisToReplayToMitosheetCall, notebookWriteAnalysisToReplayToMitosheetCall, notebookWriteCodeSnippetCell, notebookWriteGeneratedCodeToCell } from "./notebook/extensionUtils";
 
-
-/**
- * NOTE: the next two functions are key to the proper functioning of Mito in
- * these two environments. As such, anytime we are in JupyterLab, the 
- * isInJupyterLab MUST return true. We check a variety of these conditions
- * to see if this works (including in cases when mito is remote). 
- * 
- * If you change this code, make sure to test it with remove servers that 
- * have non-standard URL schemes.
- */
-
-export const isInJupyterLab = (): boolean => {
-    return window.location.pathname.startsWith('/lab') ||
-        window.commands !== undefined ||
-        (window as any)._JUPYTERLAB !== undefined
-}
-export const isInJupyterNotebook = (): boolean => {
-    return window.location.pathname.startsWith('/notebooks') ||
-        (window as any).Jupyter !== undefined
-}
 
 export const writeAnalysisToReplayToMitosheetCall = (analysisName: string, mitoAPI: MitoAPI): void => {
     if (isInJupyterLab()) {
@@ -69,16 +52,19 @@ export const overwriteAnalysisToReplayToMitosheetCall = (oldAnalysisName: string
 }
 
 
-export const writeGeneratedCodeToCell = (analysisName: string, code: string[], telemetryEnabled: boolean, publicInterfaceVersion: PublicInterfaceVersion): void => {
+export const writeGeneratedCodeToCell = (analysisName: string, code: string[], telemetryEnabled: boolean, publicInterfaceVersion: PublicInterfaceVersion, triggerUserEditedCodeDialog: (codeWithoutUserEdits: string[], codeWithUserEdits: string[]) => void, oldCode: string[], overwriteIfUserEditedCode?: boolean): void => {
     if (isInJupyterLab()) {
         window.commands?.execute('mitosheet:write-generated-code-cell', {
             analysisName: analysisName,
             code: code,
             telemetryEnabled: telemetryEnabled,
-            publicInterfaceVersion: publicInterfaceVersion
+            publicInterfaceVersion: publicInterfaceVersion,
+            oldCode: oldCode,
+            overwriteIfUserEditedCode: overwriteIfUserEditedCode,
+            triggerUserEditedCodeDialog: triggerUserEditedCodeDialog,
         });
     } else if (isInJupyterNotebook()) {
-        notebookWriteGeneratedCodeToCell(analysisName, code, telemetryEnabled, publicInterfaceVersion);
+        notebookWriteGeneratedCodeToCell(analysisName, code, telemetryEnabled, publicInterfaceVersion, oldCode, triggerUserEditedCodeDialog, overwriteIfUserEditedCode);
     } else {
         console.error("Not detected as in Jupyter Notebook or JupyterLab")
     }
@@ -133,20 +119,5 @@ export const getUserProfileFromString = (user_profile_json: string): UserProfile
     return userProfile;
 }
 export const getAnalysisDataFromString = (analysis_data_json: string): AnalysisData =>  {
-    const parsed = JSON.parse(analysis_data_json)
-
-    // Convert the graphData from backend to frontend form.
-    const graphDataDict: GraphDataDict = {} 
-    Object.entries(parsed['graphDataDict']).map(([graphID, graphDataBackend]) => {
-        const graphDataBackendTyped = graphDataBackend as GraphDataBackend
-        const graphParamsBackend: GraphParamsBackend = graphDataBackendTyped['graphParams']
-        const graphParamsFrontend = convertBackendtoFrontendGraphParams(graphParamsBackend)
-        graphDataDict[graphID] = {
-            ...graphDataBackendTyped,
-            graphParams: graphParamsFrontend
-        }
-    })
-
-    parsed['graphDataDict'] = graphDataDict;
-    return parsed;
+    return JSON.parse(analysis_data_json)
 }

@@ -5,17 +5,20 @@
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
 
-import pandas as pd
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Set, Tuple
-from mitosheet.ai.ai_utils import fix_final_dataframe_name, fix_up_missing_imports
-from mitosheet.code_chunks.code_chunk import CodeChunk
-from mitosheet.code_chunks.ai_transformation_code_chunk import AITransformationCodeChunk
 
+import pandas as pd
+
+from mitosheet.ai.ai_utils import fix_final_dataframe_name
+from mitosheet.ai.recon import exec_and_get_new_state_and_result
+from mitosheet.code_chunks.ai_transformation_code_chunk import \
+    AITransformationCodeChunk
+from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.state import State
 from mitosheet.step_performers.step_performer import StepPerformer
-from mitosheet.step_performers.utils import get_param
-from mitosheet.ai.recon import exec_and_get_new_state_and_result
+from mitosheet.step_performers.utils.utils import get_param
+
 
 class AITransformationStepPerformer(StepPerformer):
     """
@@ -58,14 +61,12 @@ class AITransformationStepPerformer(StepPerformer):
     def transpile(
         cls,
         prev_state: State,
-        post_state: State,
         params: Dict[str, Any],
         execution_data: Optional[Dict[str, Any]],
     ) -> List[CodeChunk]:
         return [
             AITransformationCodeChunk(
                 prev_state, 
-                post_state, 
                 get_param(params, 'user_input'),
                 get_param(execution_data if execution_data is not None else {}, 'final_code')
             )

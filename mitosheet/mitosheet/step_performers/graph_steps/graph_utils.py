@@ -4,13 +4,13 @@
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
 
-from typing import Dict, List, Optional, Any
-from mitosheet.state import State
 import io
-from xmlrpc.client import boolean
+from typing import Any, Dict, List, Optional
 
-from mitosheet.types import ColumnHeader
 import plotly.graph_objects as go
+
+from mitosheet.state import State
+from mitosheet.types import ColumnHeader
 
 # Graph types should be kept consistent with the GraphType in GraphSidebar.tsx
 SCATTER = "scatter"
@@ -69,14 +69,14 @@ def get_graph_title(
     return " ".join(graph_title_components)
 
 
-def get_new_graph_tab_name(graph_data_dict: Dict[str, Dict[str, Any]]) -> str:
+def get_new_graph_tab_name(graph_data_array: List[Dict[str, Any]]) -> str:
     """
     Creates the name for the new graph tab sheet using the format
     graph0, graph1, etc.
     """
     all_graph_names = []
-    for graph_data in graph_data_dict.values():
-        all_graph_names.append(graph_data["graphTabName"])
+    for graph_data in graph_data_array:
+        all_graph_names.append(graph_data["graph_tab_name"])
     
     graph_number_indicator = 0
     new_graph_name = f'graph{graph_number_indicator}'
@@ -87,10 +87,19 @@ def get_new_graph_tab_name(graph_data_dict: Dict[str, Dict[str, Any]]) -> str:
         
     return new_graph_name
 
+def get_graph_index_by_graph_id(graph_data_array: List[Dict[str, Any]], graph_id: str) -> int:
+    """
+    Given a graph_id, returns the index of the graph_data_array that has that graph_id
+    """
+    for index, graph_data in enumerate(graph_data_array):
+        if "graph_id" in graph_data and graph_data["graph_id"] == graph_id:
+            return index
+
+    return -1
 
 def get_html_and_script_from_figure(
-    fig: go.Figure, height: int, width: int,
-    include_plotlyjs: boolean,
+    fig: go.Figure, height: str, width: str,
+    include_plotlyjs: bool,
 ) -> Dict[str, str]:
     """
     Given a plotly figure, generates HTML from it, and returns
@@ -114,6 +123,7 @@ def get_html_and_script_from_figure(
     )
 
     original_html = buffer.getvalue()
+
 
     # Everything in a script tag we want to treat as one big script
 

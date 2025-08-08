@@ -1,7 +1,15 @@
 :root {
-  --color-background: #2D2D2D;
-  --color-light-background: #363637; 
-  --color-light-background-accent: #3a3a3a; 
+  /* 
+    Leaving old colors here for testing. 
+    TODO: Remove before merging
+
+    --color-background: #2D2D2D;
+    --color-light-background: #363637; 
+    --color-light-background-accent: #3a3a3a; 
+  */
+  --color-background: #1c1824;
+  --color-light-background: #130f1a; 
+  --color-light-background-accent: #221b2e; 
   --color-text-primary: #ffffff;
   --color-text-secondary: #D0D0D0;
   --color-purple: #9D6CFF; 
@@ -9,13 +17,16 @@
 
   --color-text-gradient: linear-gradient(180deg, #9D6CFF 0.63%, rgba(157, 108, 255, 0.39) 100%);
   --color-twitter-blue: #479BE9;
+
+  --color-yellow: #F2C94C;
   
-  --color-video-background: #725F98;
+  --color-video-background: #1c1824;
   --color-video-border: #7D68A8;
 
   --mito-light-blue: #E8EBF8;
   --mito-gray: #494650;
   --jupyter-orange: #F37726;
+  --streamlit-red: #FF4B4B;
 
   /* 
     We can't currently use css variables in media queries unforuntetly! 
@@ -51,6 +62,13 @@
   font-weight: 500;
   font-display: swap;
 }
+@font-face {
+  font-family: "Gerlik";
+  src: url("/fonts/Gerlick/Gerlick400.otf");
+  font-style: semibold;
+  font-weight: 400;
+  font-display: swap;
+}
 
 
 html,
@@ -63,10 +81,20 @@ body {
   font-size: 8px;
 
   /* 
-    We ensure that there is no horizontal scrolling, 
-    especially useful for the tweets section!
-  */
+    Overflow-x: hidden was important for the Tweets section to work properly. It cut the tweets off at the border of the page
+    instead of expanding the page, eww!
+
+    However, in order to make the Excel to Python table of contents work properly, using position: sticky, we had to remove overflow:hidden. 
+    The position: sticky was not working properly because: 
+
+    1. position: sticky; is not functioning because it's within a container that has a parent (body in this case) with overflow: hidden;. 
+    The overflow: hidden; style on the body creates a new block formatting context that prevents position: sticky; from working as it's supposed to.
+
+    2. The overflow: visible; on the immediate parent of the sticky element doesn't negate the overflow: hidden; on the body. 
+    It's the overflow: hidden; on the body that's causing the issue.
+    
   overflow-x: hidden;
+  */
   width: 100vw;
 
   /* 
@@ -124,24 +152,31 @@ button {
 
 h1 {
   color: var(--color-text-primary);
-  font-size: 3.75rem;
+  font-size: 3rem;
   font-family: Graphik;
   font-style: semibold;
 }
 
 h2 {
   color: var(--color-text-primary);
-  font-size: 3rem;
+  font-size: 2.5rem;
   font-family: Graphik;
   font-style: semibold;
 }
 
-p, a {
+h3 {
+  color: var(--color-text-primary);
+  font-size: 2rem;
+  font-family: Graphik;
+  font-style: semibold;
+}
+
+p,  li {
   font-size: 2rem;
   line-height: 1.5;
 }
 
-p {
+p, li {
   margin-top: 3rem;
   color: var(--color-text-secondary);
 }
@@ -152,18 +187,26 @@ a {
   display: inline-block
 }
 
-.display-desktop-only-inline-block,
+.quote {
+  font-style: italic;
+}
+
+.only-on-desktop-inline-block,
 .display-desktop-only-flex,
-.display-desktop-only-block {
+.only-on-desktop {
   display: none !important;
 }
 
-.display-mobile-only {
+.only-on-mobile {
   display: flex !important;
 }
 
-.display-mobile-only-block {
+.only-on-mobile-block {
   display: block !important;
+}
+
+.only-on-mobile-inline-block {
+  display: inline-block !important;
 }
 
 .flex-row {
@@ -182,20 +225,33 @@ a {
   }
 
   h1 {
-    font-size: 3rem;
-  }
-
-  h2 {
     font-size: 2.5rem;
   }
 
-  p, a {
-    font-size: 1.375rem;
+  h2 {
+    font-size: 2rem;
+  }
+
+  h3 {
+    font-size: 1.5rem;
+  }
+
+  p, li {
+    font-size: 1rem;
     line-height: 1.25;
   }
 
   p {
     margin-top: 2rem;
+  }
+
+  .code-highlight {
+    font-family: monospace;
+    background: -webkit-linear-gradient(-90deg, #9D6CFF, rgba(177, 120, 252, 0.39));
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: linear-gradient(0deg, #FFFFFF, #000000);
   }
 
   section + section {
@@ -206,11 +262,11 @@ a {
     display: inline-block !important;
   }
 
-  .display-desktop-only-inline-block {
+  .only-on-desktop-inline-block {
     display: inline-block !important;
   }
 
-  .display-desktop-only-block {
+  .only-on-desktop {
     display: block !important;
   }
 
@@ -218,8 +274,9 @@ a {
     display: flex !important;
   }
 
-  .display-mobile-only,
-  .display-mobile-only-block {
+  .only-on-mobile,
+  .only-on-mobile-block,
+  .only-on-mobile-inline-block {
     display: none !important;
   }
 
@@ -247,16 +304,11 @@ a {
   Text styles
 */
 
-.text-nav {
-  color: var(--color-text-primary);
-  font-size: 1.25rem;
-}
-
-.text-nav:hover {
-  color: var(--color-purple);
-}
-
 .text-highlight {
+  color: var(--color-purple)
+}
+
+.highlight-on-hover:hover {
   color: var(--color-purple)
 }
 
@@ -284,46 +336,20 @@ a {
   color: var(--jupyter-orange);
 }
 
-/* 
-  Margins
-*/
-
-.margin-top-2rem {
-  margin-top: 2rem;
+.text-unselectable {
+  user-select: none;
 }
 
-.margin-top-3rem {
-  margin-top: 3rem;
+a.anchor {
+  display: block;
+  position: relative;
+  top: -250px;
+  visibility: hidden;
 }
 
-.margin-top-4rem {
-  margin-top: 4rem;
+.text-color-streamlit-red {
+  color: var(--streamlit-red)
 }
-
-.margin-top-8rem {
-  margin-top: 8rem;
-}
-
-.margin-bottom-2rem {
-  margin-bottom: 2rem;
-}
-
-.margin-bottom-3rem {
-  margin-bottom: 3rem;
-}
-
-.margin-top-3rem-mobile-only {
-  margin-top: 3rem;
-}
-
-.margin-left-2rem {
-  margin-left: 2rem;
-}
-
-.margin-left-3rem {
-  margin-left: 3rem;
-}
-
 
 .code-background {
   font-family: monospace;
@@ -339,9 +365,43 @@ a {
   background-color: var(--color-light-purple);
 }
 
-.toast-notification {
-  background-color: var(--color-purple);
-  color: var(--color-text-primary);
-  padding: .25rem .5rem;
-  border-radius: 2px;
+/* We don't want a video player to appear below the gifs on our blog, and so we globally hide them */
+.kg-video-player {
+  display: none;
+}
+
+.kg-embed-card > iframe {
+  width: 100%;
+  height: 250px;
+}
+
+/* We want rounded borders on images in our blog*/
+.kg-image {
+  border-radius: 3px;
+}
+
+/* 
+  Apply basic styling to the code displayed in the blog. Because the slug is not prepended
+  to the class names of the code blocks, we cannot apply this styling in [slug].module.css.
+  So instead, we apply it here, taking care to only apply the styling to code cells that have 
+  the an ancestor with the class .blog-content so we don't accidentally apply this styling to
+  other code.
+*/
+.blog-content pre[class*=language-] {
+  margin-top: 2rem !important;
+  border: none !important;
+  box-shadow: none !important;
+  width: 100%;
+}
+
+.blog-content .code[class*=language-], .blog-content pre[class*=language-] {
+  text-shadow: none !important;
+  width: 100%; 
+  overflow-x: auto; /* Enables horizontal scrolling */
+}
+
+.blog-content figcaption {
+  font-size: .8rem !important;
+  color: var(--color-text-secondary) !important;
+  text-align: center;
 }

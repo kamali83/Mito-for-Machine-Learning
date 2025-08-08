@@ -10,20 +10,22 @@ This file contains helpful functions and classes for testing operations.
 from copy import deepcopy
 import json
 from functools import wraps
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
 from numpy import number
+from mitosheet.api.get_params import get_params
 
 from mitosheet.code_chunks.code_chunk_utils import get_code_chunks
 from mitosheet.mito_backend import MitoBackend, get_mito_backend
+from mitosheet.step_performers.graph_steps.graph_utils import get_graph_index_by_graph_id
 from mitosheet.step_performers.graph_steps.plotly_express_graphs import (
     DO_NOT_CHANGE_PAPER_BGCOLOR_DEFAULT, DO_NOT_CHANGE_PLOT_BGCOLOR_DEFAULT,
     DO_NOT_CHANGE_TITLE_FONT_COLOR_DEFAULT)
 from mitosheet.step_performers.pivot import PCT_NO_OP
 from mitosheet.transpiler.transpile import transpile
 from mitosheet.transpiler.transpile_utils import (
-    column_header_list_to_transpiled_code, column_header_to_transpiled_code)
+    get_column_header_list_as_transpiled_code, get_column_header_as_transpiled_code, get_globals_for_exec)
 from mitosheet.types import (CodeOptions, ColumnHeader, ColumnHeaderWithFilter,
                              ColumnHeaderWithPivotTransform, ColumnID,
                              ColumnIDWithFilter, ColumnIDWithPivotTransform,
@@ -80,30 +82,13 @@ def check_dataframes_equal(test_wrapper: "MitoWidgetTestWrapper") -> None:
         ]
     )
 
-    import mitosheet
-
-    public_interface = test_wrapper.mito_backend.steps_manager.public_interface_version
-    if public_interface == 1:
-        import mitosheet.public.v1 as v1
-        local_vars = v1.__dict__
-    elif public_interface == 2:
-        import mitosheet.public.v2 as v2
-        local_vars = v2.__dict__
-    elif public_interface == 3:
-        import mitosheet.public.v3 as v3
-        local_vars = v3.__dict__
-    else:
-        import mitosheet as original
-        local_vars = original.__dict__
+    final_state = test_wrapper.mito_backend.steps_manager.curr_step.final_defined_state
 
     try:
         exec(code, 
             {
                 'check_final_dataframe': check_final_dataframe,
-                # Make sure all the mitosheet functions are defined, which replaces the
-                # `from mitosheet import *` code that is at the top of all
-                # transpiled code 
-                **local_vars,
+                **get_globals_for_exec(final_state, final_state.public_interface_version),
             }, 
             original_args
         )
@@ -151,6 +136,10 @@ class MitoWidgetTestWrapper:
         # NOTE: we don't add comments to this testing functionality, so that 
         # we don't have to change tests if we update comments
         return transpile(self.mito_backend.steps_manager, add_comments=False)
+
+    @property
+    def transpiled_code_with_comments(self):
+        return transpile(self.mito_backend.steps_manager, add_comments=True)
     
     @property
     def unoptimized_code_chunks(self):
@@ -267,7 +256,8 @@ class MitoWidgetTestWrapper:
             sheet_index_two: int, 
             merge_key_columns: List[Tuple[ColumnHeader, ColumnHeader]], 
             selected_columns_one: List[ColumnHeader],
-            selected_columns_two: List[ColumnHeader]
+            selected_columns_two: List[ColumnHeader],
+            destination_sheet_index: Optional[int]=None,
         ) -> bool:
 
         merge_key_column_ids = list(map(lambda x: [
@@ -296,7 +286,8 @@ class MitoWidgetTestWrapper:
                     'sheet_index_two': sheet_index_two,
                     'merge_key_column_ids': merge_key_column_ids,
                     'selected_column_ids_one': selected_column_ids_one,
-                    'selected_column_ids_two': selected_column_ids_two
+                    'selected_column_ids_two': selected_column_ids_two,
+                    'destination_sheet_index': destination_sheet_index
                 }
             }
         )
@@ -575,6 +566,7 @@ class MitoWidgetTestWrapper:
             type: str,
             sheet_indexes: List[int],
             file_name: str,
+            export_formatting: bool=False
         ) -> bool:
 
         return self.mito_backend.receive_message(
@@ -586,7 +578,8 @@ class MitoWidgetTestWrapper:
                 'params': {
                     'type': type,
                     'sheet_indexes': sheet_indexes,
-                    'file_name': file_name
+                    'file_name': file_name,
+                    'export_formatting': export_formatting
                 }
             }
         )
@@ -661,6 +654,76 @@ class MitoWidgetTestWrapper:
                     'sheet_index': sheet_index,
                     'transformation': transformation,
                     
+                }
+            }
+        )
+    
+
+    @check_transpiled_code_after_call
+    def user_defined_import(
+            self, 
+            importer: str,
+            importer_params: Dict[str, str]
+        ) -> bool:
+
+
+        return self.mito_backend.receive_message(
+            {
+                'event': 'edit_event',
+                'id': get_new_id(),
+                'type': 'user_defined_import_edit',
+                'step_id': get_new_id(),
+                'params': {
+                    'importer': importer,
+                    'importer_params': importer_params
+                }
+            }
+        )
+    
+
+    @check_transpiled_code_after_call
+    def replace(
+            self, 
+            sheet_index: int,
+            column_ids: List[ColumnID],
+            search_value: str,
+            replace_value: str,
+        ) -> bool:
+
+        
+
+        return self.mito_backend.receive_message(
+            {
+                'event': 'edit_event',
+                'id': get_new_id(),
+                'type': 'replace_edit',
+                'step_id': get_new_id(),
+                'params': {
+                    'sheet_index': sheet_index,
+                    'column_ids': column_ids,
+                    'search_value': search_value,
+                    'replace_value': replace_value,                    
+                }
+            }
+        )
+    
+
+    @check_transpiled_code_after_call
+    def user_defined_edit(
+            self, 
+            edit_name: str,
+            edit_params: Any,
+        ) -> bool:
+
+        return self.mito_backend.receive_message(
+            {
+                'event': 'edit_event',
+                'id': get_new_id(),
+                'type': 'user_defined_edit_edit',
+                'step_id': get_new_id(),
+                'params': {
+                    'edit_name': edit_name,
+                    'edit_params': edit_params,
                 }
             }
         )
@@ -1167,7 +1230,7 @@ class MitoWidgetTestWrapper:
                 'type': 'replay_analysis_update',
                 'params': {
                     'analysis_name': analysis_name,
-                    'args': args if args is not None else self.mito_backend.steps_manager.original_args_raw_strings,
+                    'args': args if args is not None else [],
                     'step_import_data_list_to_overwrite': step_import_data_list_to_overwrite if step_import_data_list_to_overwrite is not None else []
                 },
             }
@@ -1175,6 +1238,20 @@ class MitoWidgetTestWrapper:
     
     @check_transpiled_code_after_call
     def code_options_update(self, code_options: CodeOptions) -> bool:
+        return self.mito_backend.receive_message(
+            {
+                'event': 'update_event',
+                'id': get_new_id(),
+                'type': 'code_options_update',
+                'params': {
+                    'code_options': code_options
+                },
+            }
+        )
+    
+    # Some code options allow you to turn off the actually calling of a function, and
+    # in this case, we don't want to check the transpiled code, as it will always fail
+    def code_options_update_no_check_transpiled(self, code_options: CodeOptions) -> bool:
         return self.mito_backend.receive_message(
             {
                 'event': 'update_event',
@@ -1233,7 +1310,7 @@ class MitoWidgetTestWrapper:
         self, 
         graph_id: str,
         graph_type: str, 
-        sheet_index: number,
+        sheet_index: int,
         safety_filter_turned_on_by_user: bool,
         xAxisColumnIDs: List[ColumnID],
         yAxisColumnIDs: List[ColumnID],
@@ -1462,113 +1539,128 @@ class MitoWidgetTestWrapper:
             return self.mito_backend.steps_manager.dfs[sheet_index][column_header].tolist()
         return self.mito_backend.steps_manager.dfs[sheet_index][column_header]
 
-    def get_graph_data(self, graph_id: str) -> Dict[str, Dict[str, Any]]: 
+    def get_graph_data(self, graph_id: str) -> Dict[str, Any]: 
         """
         Returns the graph_data object 
         """
-        if graph_id in self.mito_backend.steps_manager.curr_step.final_defined_state.graph_data_dict.keys():
-            return self.mito_backend.steps_manager.curr_step.final_defined_state.graph_data_dict[graph_id]
+        graph_data_array = self.mito_backend.steps_manager.curr_step.final_defined_state.graph_data_array
+        graph_index = get_graph_index_by_graph_id(graph_data_array, graph_id)
+        if graph_index != -1:
+            return graph_data_array[graph_index]
         else:
             return {}
+        
+    def get_graph_params(self, graph_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Returns the graph params 
+        """
+        return get_params({
+            'step_type': 'graph',
+            'step_id_to_match': '',
+            'execution_data_to_match': {},
+            'params_to_match': { 'graph_id': graph_id }
+        }, self.mito_backend.steps_manager)
 
     def get_graph_type(self, graph_id: str) -> str:
         """
         Returns the graph type 
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["graph_type"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["graph_type"]
         return ''
 
     def get_graph_sheet_index(self, graph_id: str) -> int:
         """
         Returns the graph sheet index 
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["sheet_index"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["sheet_index"]
         return -1
 
     def get_graph_axis_column_ids(self, graph_id: str, axis: str) -> List[str]:
         """
         Returns the graph axis column ids for either the x or y axis
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
             if axis == 'x':
-                return graph_data["graphParams"]["graphCreation"]["x_axis_column_ids"]
+                return graph_params["graph_creation"]["x_axis_column_ids"]
             if axis == 'y':
-                return graph_data["graphParams"]["graphCreation"]["y_axis_column_ids"]
+                return graph_params["graph_creation"]["y_axis_column_ids"]
         return []
 
     def get_graph_color(self, graph_id: str) -> ColumnID:
         """
         Returns the graph color column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["color"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["color"]
         return ''
 
     def get_graph_facet_col_column_id(self, graph_id: str) -> ColumnID:
         """
         Returns the graph facet col column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["facet_col_column_id"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["facet_col_column_id"]
         return ''
 
     def get_graph_facet_row_column_id(self, graph_id: str) -> ColumnID:
         """
         Returns the graph facet row column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["facet_row_column_id"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["facet_row_column_id"]
         return ''
 
     def get_graph_facet_col_wrap(self, graph_id: str) -> int:
         """
         Returns the graph facet row column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["facet_col_wrap"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["facet_col_wrap"]
         return -1
 
     def get_graph_facet_col_spacing(self, graph_id: str) -> float:
         """
         Returns the graph facet row column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["facet_col_spacing"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["facet_col_spacing"]
         return -1.0
 
     def get_graph_facet_row_spacing(self, graph_id: str) -> float:
         """
         Returns the graph facet row column id
         """
-        graph_data = self.get_graph_data(graph_id)
-        if bool(graph_data):
-            return graph_data["graphParams"]["graphCreation"]["facet_row_spacing"]
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_creation"]["facet_row_spacing"]
         return -1.0
     
     def get_is_graph_output_none(self, graph_id: str) -> bool:
         """
         Returns true if all of the graphOuput is does not exist.
         """
-        return "graphOutput" not in self.get_graph_data(graph_id)
+        return "graph_output" not in self.get_graph_data(graph_id)
 
     def get_graph_styling_params(self, graph_id: str) -> Dict[str, Optional[Union[str, bool]]]:
         """
         Returns the object that stores all the graph styling params, so that 
         we can easily make sure the structure is correct
         """
-        graph_data = self.get_graph_data(graph_id)
-        return graph_data["graphParams"]["graphStyling"]
-
+        graph_params = self.get_graph_params(graph_id)
+        if graph_params is not None:
+            return graph_params["graph_styling"]
+        return {}
+    
     def get_dataframe_format(self, sheet_index: int) -> DataframeFormat: 
         """
         Returns the DataframeFormat object for a specific sheet
@@ -1592,16 +1684,28 @@ def create_mito_wrapper_with_data(sheet_one_A_data: List[Any], sheet_two_A_data:
     mito_backend = get_mito_backend(*dfs)
     return MitoWidgetTestWrapper(mito_backend)
 
-def create_mito_wrapper(*args: Union[pd.DataFrame, str], arg_names: Optional[List[str]]=None) -> MitoWidgetTestWrapper:
+
+def create_mito_wrapper(
+        *args: Union[pd.DataFrame, str], 
+        arg_names: Optional[List[str]]=None,
+        sheet_functions: Optional[List[Callable]]=None,
+        importers: Optional[List[Callable]]=None,
+        editors: Optional[List[Callable]]=None,
+        mito_backend: Optional[MitoBackend]=None
+    ) -> MitoWidgetTestWrapper:
     """
     Creates a MitoWidgetTestWrapper with a mito instance with the given
     data frames.
     """
-    mito_backend = get_mito_backend(*args)
+    if mito_backend is None:
+        mito_backend = get_mito_backend(*args, user_defined_functions=sheet_functions, user_defined_importers=importers, user_defined_editors=editors)
     test_wrapper =  MitoWidgetTestWrapper(mito_backend)
 
     if arg_names is not None:
         test_wrapper.argsUpdate(arg_names)
+
+    # Check generated code for preprocessing is correct
+    check_dataframes_equal(test_wrapper)
 
     return test_wrapper
 
@@ -1647,12 +1751,12 @@ def get_dataframe_generation_code(df: pd.DataFrame) -> str:
     1         2001             NaN
 
     Will return the string:
-    pd.DataFrame({'date (year)': [2000, 2001], 'value sum: [1.0, np.NaN]})
+    pd.DataFrame({'date (year)': [2000, 2001], 'value sum: [1.0, np.nan]})
 
     This is useful when you have a dataframe you want to create at runtime and then put into a test.
     """
     OPEN_BRACKET = "{"
     CLOSE_BRACKET = "}"
 
-    data = ", ".join([f"{column_header_to_transpiled_code(column_header)}: {column_header_list_to_transpiled_code(df[column_header].to_list())}" for column_header in df.columns])
+    data = ", ".join([f"{get_column_header_as_transpiled_code(column_header)}: {get_column_header_list_as_transpiled_code(df[column_header].to_list())}" for column_header in df.columns])
     return f'pd.DataFrame({OPEN_BRACKET}{data}{CLOSE_BRACKET})'

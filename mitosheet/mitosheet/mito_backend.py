@@ -12,45 +12,55 @@ import os
 import re
 import time
 from sysconfig import get_python_version
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, Callable
 
 import numpy as np
 import pandas as pd
-from ipykernel import get_connection_file
-from ipykernel.comm import Comm
 from IPython import get_ipython
 from IPython.display import HTML, display
+from mitosheet.enterprise.telemetry.mito_log_uploader import MitoLogUploader
 
+from mitosheet.kernel_utils import get_current_kernel_id, Comm
 from mitosheet.api import API
-from mitosheet.data_in_mito import DataTypeInMito
 from mitosheet.enterprise.mito_config import MitoConfig
 from mitosheet.errors import (MitoError, get_recent_traceback,
                               make_execution_error)
-from mitosheet.saved_analyses import write_analysis
+from mitosheet.saved_analyses import write_save_analysis_file
 from mitosheet.steps_manager import StepsManager
 from mitosheet.telemetry.telemetry_utils import (log, log_event_processed,
                                                  telemetry_turned_on)
+from mitosheet.types import CodeOptions, ColumnDefinintion, ColumnDefinitions, ConditionalFormat, DefaultEditingMode, MitoTheme, ParamMetadata
 from mitosheet.updates.replay_analysis import REPLAY_ANALYSIS_UPDATE
-from mitosheet.user import is_local_deployment, should_upgrade_mitosheet
 from mitosheet.user.create import try_create_user_json_file
 from mitosheet.user.db import USER_JSON_PATH, get_user_field
-from mitosheet.user.location import is_in_google_colab, is_in_vs_code
-from mitosheet.user.schemas import (UJ_MITOSHEET_LAST_FIFTY_USAGES,
-                                    UJ_RECEIVED_CHECKLISTS, UJ_RECEIVED_TOURS,
+from mitosheet.user.location import is_dash, is_in_google_colab, is_in_vs_code, is_streamlit
+from mitosheet.user.schemas import (UJ_MITOSHEET_LAST_FIFTY_USAGES, UJ_RECEIVED_TOURS,
                                     UJ_USER_EMAIL, UJ_AI_PRIVACY_POLICY)
 from mitosheet.user.utils import get_pandas_version, is_enterprise, is_pro, is_running_test
 from mitosheet.utils import get_new_id
+from mitosheet.step_performers.utils.user_defined_function_utils import get_functions_from_path, get_non_validated_custom_sheet_functions
 from mitosheet.api.get_validate_snowflake_credentials import get_cached_snowflake_credentials
 
 
 class MitoBackend():
     """
-        The MitoWidget holds all of the backend state for the Mito extension, and syncs
+        The Mito Backend holds all of the backend state for the Mito extension, and syncs
         the state with the frontend widget. 
     """
-    mito_comm: Optional[Comm] = None
     
-    def __init__(self, *args: List[Union[pd.DataFrame, str]], analysis_to_replay: Optional[str]=None):
+    def __init__(
+            self, 
+            *args: Union[pd.DataFrame, str, None], 
+            analysis_to_replay: Optional[str]=None, 
+            import_folder: Optional[str]=None,
+            user_defined_functions: Optional[List[Callable]]=None,
+            user_defined_importers: Optional[List[Callable]]=None,
+            user_defined_editors: Optional[List[Callable]]=None,
+            code_options: Optional[CodeOptions]=None,
+            column_definitions: Optional[List[ColumnDefinitions]]=None,
+            default_editing_mode: Optional[DefaultEditingMode]=None,
+            theme: Optional[MitoTheme]=None,
+        ):
         """
         Takes a list of dataframes and strings that are paths to CSV files
         passed through *args.
@@ -60,9 +70,46 @@ class MitoBackend():
 
         # Setup the MitoConfig class
         self.mito_config = MitoConfig() # type: ignore
-            
+
+        # Set up the Mito Logger class
+        log_server_url = self.mito_config.log_server_url
+        log_server_batch_interval = self.mito_config.log_server_batch_interval
+        self.mito_log_uploader = MitoLogUploader(log_server_url, log_server_batch_interval) if log_server_url is not None else None
+
+        custom_sheet_functions_path = self.mito_config.custom_sheet_functions_path
+        all_user_defined_functions = user_defined_functions if user_defined_functions is not None else []
+        if custom_sheet_functions_path is not None:
+            all_user_defined_functions.extend(get_non_validated_custom_sheet_functions(custom_sheet_functions_path))
+
+        custom_importers_path = self.mito_config.custom_importers_path
+        all_custom_importers = user_defined_importers if user_defined_importers is not None else []
+        if custom_importers_path is not None:
+            all_custom_importers.extend(get_functions_from_path(custom_importers_path))
+
+        # Get the absolute path to the import_folder, in case it is relative. Also
+        # check that this folder exists, and throw an error if it does not.
+        if import_folder is not None:
+            import_folder = os.path.expanduser(import_folder)
+            import_folder = os.path.abspath(import_folder)
+
+            if not os.path.exists(import_folder):
+                raise ValueError(f"Import folder {import_folder} does not exist. Please change the file path or create the folder.")
+                        
         # Set up the state container to hold private widget state
-        self.steps_manager = StepsManager(args, mito_config=self.mito_config, analysis_to_replay=analysis_to_replay)
+        self.steps_manager = StepsManager(
+            args, 
+            mito_config=self.mito_config, 
+            mito_log_uploader=self.mito_log_uploader if hasattr(self, 'mito_log_uploader') else None,
+            analysis_to_replay=analysis_to_replay, 
+            import_folder=import_folder,
+            user_defined_functions=all_user_defined_functions,
+            user_defined_importers=all_custom_importers,
+            user_defined_editors=user_defined_editors,
+            code_options=code_options,
+            column_definitions=column_definitions,
+            theme=theme,
+            default_editing_mode=default_editing_mode
+        )
 
         # And the api
         self.api = API(self.steps_manager, self)
@@ -72,24 +119,23 @@ class MitoBackend():
         # have to recompute them on each update
         last_50_usages = get_user_field(UJ_MITOSHEET_LAST_FIFTY_USAGES)
         self.num_usages = len(last_50_usages if last_50_usages is not None else [])
-        self.is_local_deployment = is_local_deployment()
-        self.should_upgrade_mitosheet = should_upgrade_mitosheet()
         self.received_tours = get_user_field(UJ_RECEIVED_TOURS)
 
+        self.mito_send: Callable = lambda x: None # type: ignore
+
+        self.theme = theme
+
+    @property
+    def fully_parameterized_function(self) -> str:
+        return self.steps_manager.fully_parameterized_function
+
+    @property
+    def param_metadata(self) -> List[ParamMetadata]:
+        return self.steps_manager.param_metadata
 
     @property
     def analysis_name(self):
         return self.steps_manager.analysis_name
-
-    @property
-    def mito_send(self):
-        if self.mito_comm:
-            return self.mito_comm.send
-        else:
-            # If we don't have a comm defined, this is because we are running a test, and so 
-            # we simply don't do anything with messages that are tried to send. In the future, 
-            # we can save them somewhere, and then make assertions about them -- cool!
-            return lambda _: _
 
     def get_shared_state_variables(self) -> Dict[str, Any]:
         """
@@ -113,10 +159,8 @@ class MitoBackend():
             # Static over a single analysis
             'pythonVersion': get_python_version(),
             'pandasVersion': get_pandas_version(),
-            'isLocalDeployment': self.is_local_deployment,
-            'shouldUpgradeMitosheet': self.should_upgrade_mitosheet,
             'numUsages': self.num_usages,
-            'mitoConfig': self.steps_manager.mito_config.get_mito_config(),
+            'mitoConfig': self.steps_manager.mito_config.mito_config_dict,
             'snowflakeCredentials': get_cached_snowflake_credentials(),
             'openAIAPIKey': os.environ.get('OPENAI_API_KEY', None),
             'aiPrivacyPolicy': get_user_field(UJ_AI_PRIVACY_POLICY),
@@ -138,7 +182,7 @@ class MitoBackend():
         self.steps_manager.handle_edit_event(event)
 
         # Also, write the analysis to a file!
-        write_analysis(self.steps_manager)
+        write_save_analysis_file(self.steps_manager)
 
         # Tell the front-end to render the new sheet and new code with an empty
         # response. NOTE: in the future, we can actually send back some data
@@ -177,7 +221,7 @@ class MitoBackend():
                 raise make_execution_error(error_modal=False)
             raise
         # Also, write the analysis to a file!
-        write_analysis(self.steps_manager)
+        write_save_analysis_file(self.steps_manager)
 
         # Tell the front-end to render the new sheet and new code with an empty
         # response. 
@@ -233,43 +277,31 @@ class MitoBackend():
                 print(e)
 
             # Log processing this event failed
-            log_event_processed(event, self.steps_manager, failed=True, mito_error=e, start_time=start_time)
-
-            # If the error says to ignore the error modal, then we
-            # send some data with the response so that the frontend
-            # knows to ignore the error moda 
-            response = {
-                'event': 'edit_error',
-                'id': event['id'],
-                'type': e.type_,
-                'header': e.header,
-                'to_fix': e.to_fix,
-                'traceback': e.traceback,
-            }
-            if not e.error_modal:
-                response['data'] = {
-                    'event': 'edit_error',
-                    'type': e.type_,
-                    'header': e.header,
-                    'to_fix': e.to_fix,
-                    'traceback': e.traceback,
-                }
+            log_event_processed(event, self.steps_manager, failed=True, error=e, start_time=start_time)
 
             # Report it to the user, and then return
-            self.mito_send(response)
+            self.mito_send({
+                'event': 'error',
+                'id': event['id'],
+                'error': e.to_fix,
+                'errorShort': e.header,
+                'traceback': e.traceback,
+                'showErrorModal': e.error_modal
+            })
         except:
             if is_running_test():
                 print(get_recent_traceback())
+            
             # We log that processing failed, but have no edit error
             log_event_processed(event, self.steps_manager, failed=True, start_time=start_time)
             # Report it to the user, and then return
             self.mito_send({
-                'event': 'edit_error',
+                'event': 'error',
                 'id': event['id'],
-                'type': 'execution_error',
-                'header': 'Execution Error',
-                'to_fix': 'Sorry, there was an error during executing this code.',
-                'traceback': get_recent_traceback()
+                'error': 'Sorry, there was an error during executing this code.',
+                'errorShort': 'Execution Error',
+                'traceback': get_recent_traceback(),
+                'showErrorModal': True
             })
 
         return False
@@ -282,12 +314,33 @@ with open(os.path.normpath(os.path.join(__file__, '..', 'mito_frontend.css'))) a
 
 def get_mito_backend(
         *args: Any,
-        comm_target_id: str='',
         analysis_to_replay: Optional[str]=None, # This is the parameter that tracks the analysis that you want to replay (NOTE: requires a frontend to be replayed!)
+        user_defined_functions: Optional[List[Callable]]=None,
+        user_defined_importers: Optional[List[Callable]]=None,
+        user_defined_editors: Optional[List[Callable]]=None,
+        column_definitions: Optional[List[ColumnDefinitions]]=None,
     ) -> MitoBackend:
 
     # We pass in the dataframes directly to the widget
-    mito_backend = MitoBackend(*args, analysis_to_replay=analysis_to_replay) 
+    mito_backend = MitoBackend(
+        *args, 
+        analysis_to_replay=analysis_to_replay, 
+        user_defined_functions=user_defined_functions, 
+        user_defined_importers=user_defined_importers,
+        user_defined_editors=user_defined_editors,
+        column_definitions=column_definitions
+    ) 
+
+    return mito_backend
+
+
+def register_comm_target_on_mito_backend(
+        mito_backend: MitoBackend,
+        comm_target_id: str=''
+    ) -> MitoBackend:
+    ipython = get_ipython() # type: ignore
+    if not ipython:
+        return mito_backend
 
     # We create a callback that runs when the comm is actually created on the frontend
     def on_comm_creation(comm: Comm, open_msg: Dict[str, Any]) -> None:
@@ -297,31 +350,16 @@ def get_mito_backend(
             mito_backend.receive_message(msg['content']['data'])
         
         # Save the comm in the mito widget, so we can use this .send function
-        mito_backend.mito_comm = comm
+        mito_backend.mito_send = comm.send
 
         # Send data to the frontend on creation, so the frontend knows that we have
         # actually registered the comm on the backend
         comm.send({'echo': open_msg['content']['data']}) # type: ignore
 
     # Register the comm target - so the callback gets called
-    ipython = get_ipython() # type: ignore
-    if ipython:
-        ipython.kernel.comm_manager.register_target(comm_target_id, on_comm_creation)
+    ipython.kernel.comm_manager.register_target(comm_target_id, on_comm_creation)
 
     return mito_backend
-
-def get_current_kernel_id() -> str:
-    """
-    Return the url of the current jupyter notebook server.
-    
-    Adapted from: https://github.com/jupyter/notebook/issues/3156
-    """
-    # path/to/file/kernel-c13462b6-c6a2-4e17-b891-7f7847204df9.json
-    connection_file = get_connection_file() # type: ignore
-    # kernel-c13462b6-c6a2-4e17-b891-7f7847204df9.json
-    file_name: str = os.path.basename(connection_file) 
-    return file_name[len('kernel-'):-len('.json')] 
-
 
 def get_mito_frontend_code(kernel_id: str, comm_target_id: str, div_id: str, mito_backend: MitoBackend) -> str:
 
@@ -331,17 +369,17 @@ def get_mito_frontend_code(kernel_id: str, comm_target_id: str, div_id: str, mit
     # NOTE: because the CSS has strings inside of it, we need to replace the " quotes (which get created during code minifying)
     # with ` quotes, which properly contain the CSS string
     js_code = js_code.replace('"REPLACE_THIS_WITH_CSS"', "`" + css_code_from_file + "`")
+    js_code = js_code.replace('`REPLACE_THIS_WITH_CSS`', "`" + css_code_from_file + "`")
     # NOTE: we encode these as utf8 encoded byte arrays, so that we can avoid having to do complicated things with 
     # replacing \t, etc, which is required because JSON.parse limits what characters are valid in strings (bah humbug)
     def to_uint8_arr(string: str) -> List[int]:
         return np.frombuffer(string.encode("utf8"), dtype=np.uint8).tolist()
-    
+
     js_code = js_code.replace('["REPLACE_THIS_WITH_SHEET_DATA_BYTES"]', f'{to_uint8_arr(mito_backend.steps_manager.sheet_data_json)}')
     js_code = js_code.replace('["REPLACE_THIS_WITH_ANALYSIS_DATA_BYTES"]', f'{to_uint8_arr(mito_backend.steps_manager.analysis_data_json)}')
     js_code = js_code.replace('["REPLACE_THIS_WITH_USER_PROFILE_BYTES"]', f'{to_uint8_arr(mito_backend.get_user_profile_json())}')
 
     return js_code
-
 
 def sheet(
         *args: Any,
@@ -349,6 +387,9 @@ def sheet(
         view_df: bool=False, # We use this param to log if the mitosheet.sheet call is created from the df output button,
         # NOTE: if you add named variables to this function, make sure argument parsing on the front-end still
         # works by updating the getArgsFromCellContent function.
+        sheet_functions: Optional[List[Callable]]=None,
+        importers: Optional[List[Callable]]=None,
+        editors: Optional[List[Callable]]=None, 
     ) -> None:
     """
     Renders a Mito sheet. If no arguments are passed, renders an empty sheet. Otherwise, renders
@@ -370,9 +411,17 @@ def sheet(
     # We throw a custom error message if we're sure the user is in
     # vs code or google collab (these conditions are more secure than
     # the conditons for checking if we're in JLab or JNotebook).
+    # Then, check if we're in Dash or in Streamlit. 
+    # If so, tell user to use the correct component
     if is_in_vs_code() or is_in_google_colab():
         log('mitosheet_sheet_call_location_failed', failed=True)
         raise Exception("The mitosheet currently only works in JupyterLab.\n\nTo see instructions on getting Mitosheet running in JupyterLab, find install instructions here: https://docs.trymito.io/getting-started/installing-mito")
+    elif is_dash():
+        log('mitosheet_sheet_call_location_failed', failed=True)
+        raise Exception("To create a Mito spreadsheet in Dash, please use the `Spreadsheet` component. See documentation here: https://docs.trymito.io/mito-for-dash/getting-started")
+    elif is_streamlit():
+        log('mitosheet_sheet_call_location_failed', failed=True)
+        raise Exception("To create a Mito spreadsheet in Streamlit, please use the `spreadsheet` component. See documentation here: https://docs.trymito.io/mito-for-streamlit/getting-started")
 
     # If the user.json does not exist, we create it. This ensures if the file is deleted in between
     # when the package is imported and mitosheet.sheet is called, the user still gets a user.json. 
@@ -386,12 +435,20 @@ def sheet(
         # a different channel to communicate over
         comm_target_id = get_new_id()
 
-        mito_backend = get_mito_backend(*args, comm_target_id=comm_target_id, analysis_to_replay=analysis_to_replay)
+        # Create a new mito backend
+        mito_backend = get_mito_backend(
+            *args, 
+            analysis_to_replay=analysis_to_replay, 
+            user_defined_functions=sheet_functions,
+            user_defined_importers=importers,
+            user_defined_editors=editors,
+        )
 
-        # Log they have personal data in the tool if they passed a dataframe
-        # that is not tutorial data or sample data from import docs
-        if mito_backend.steps_manager.data_type_in_mito == DataTypeInMito.PERSONAL:
-            log('used_personal_data') 
+        # Setup the comm target on this
+        mito_backend = register_comm_target_on_mito_backend(
+            mito_backend,
+            comm_target_id
+        )
 
     except:
         log('mitosheet_sheet_call_failed', failed=True)

@@ -5,6 +5,7 @@ import expandableCardStyles from './ExpandableCard.module.css'
 
 import OpenIconLight from '../../public/OpenIconLight.png'
 import CloseIconLight from '../../public/CloseIconLight.png'
+import { classNames } from '../../utils/classNames'
 
 const ExpandableCard = (props: {
     title: string, 
@@ -24,25 +25,24 @@ const imageSrc = props.isOpen ? CloseIconLight : OpenIconLight
 
     return (
         <div 
-            className={
-                pageStyles.background_card + ' ' + 
-                expandableCardStyles.expandable_card_container + ' ' +
-                selectedBackgroundColorClass + ' ' +
+            className={classNames(
+                pageStyles.background_card, 
+                expandableCardStyles.expandable_card_container,
+                selectedBackgroundColorClass,
                 className
-            }
+            )}
             id={props.title}
             onClick={() => props.onClick()}
         >
             <div 
                 className={expandableCardStyles.header}
             >
-                <p className='display-desktop-only-block'><b>
+                <h3 className='only-on-desktop'>
                     {props.title}
-                </b></p>
-                <p className='display-mobile-only'><b>
+                </h3>
+                <h3 className='only-on-mobile'>
                     {props.shortTitle}
-                </b></p>
-                
+                </h3>
                 
                 <div>
                     <Image

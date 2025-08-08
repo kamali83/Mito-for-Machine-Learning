@@ -13,20 +13,29 @@ in more detail in docs/README.md.
 
 NOTE: This file is alphabetical order!
 """
-from datetime import datetime
+import decimal
 import math
-from typing import Optional, Union
 import sys
-from mitosheet.is_type_utils import is_datetime_dtype
-import numpy as np
+from datetime import datetime
+from typing import Optional, Union
 
+import numpy as np
 import pandas as pd
 
+from mitosheet.errors import MitoError
+from mitosheet.is_type_utils import is_datetime_dtype
 from mitosheet.public.v3.errors import handle_sheet_function_errors
 from mitosheet.public.v3.rolling_range import RollingRange
-from mitosheet.public.v3.sheet_functions.utils import get_final_result_series_or_primitive, get_index_from_series, get_series_from_primitive_or_series
-from mitosheet.public.v3.types.decorators import cast_values_in_all_args_to_type, cast_values_in_arg_to_type
-from mitosheet.public.v3.types.sheet_function_types import DatetimeFunctionReturnType, DatetimeRestrictedInputType, FloatFunctonReturnType, IntFunctionReturnType, IntRestrictedInputType, NumberFunctionReturnType, NumberInputType, NumberRestrictedInputType
+from mitosheet.public.v3.sheet_functions.utils import (
+    get_final_result_series_or_primitive, get_index_from_series,
+    get_series_from_primitive_or_series)
+from mitosheet.public.v3.types.decorators import (
+    cast_values_in_all_args_to_type, cast_values_in_arg_to_type)
+from mitosheet.public.v3.types.sheet_function_types import (
+    DatetimeFunctionReturnType, DatetimeRestrictedInputType,
+    FloatFunctonReturnType, IntFunctionReturnType, IntRestrictedInputType,
+    NumberFunctionReturnType, NumberInputType, NumberRestrictedInputType)
+
 
 @cast_values_in_arg_to_type('arg', 'number')
 @handle_sheet_function_errors
@@ -36,6 +45,7 @@ def ABS(arg: NumberRestrictedInputType) -> NumberFunctionReturnType:
         "function": "ABS",
         "description": "Returns the absolute value of the passed number or series.",
         "search_terms": ["abs", "absolute value"],
+        "category": "MATH",
         "examples": [
             "ABS(-1.3)",
             "ABS(A)"
@@ -62,6 +72,7 @@ def AVG(*argv: Optional[NumberInputType]) -> NumberFunctionReturnType:
         "function": "AVG",
         "description": "Returns the numerical mean value of the passed numbers and series.",
         "search_terms": ["avg", "average", "mean"],
+        "category": "MATH",
         "examples": [
             "AVG(1, 2)",
             "AVG(A, B)",
@@ -117,6 +128,7 @@ def CORR(s1: NumberRestrictedInputType, s2: NumberRestrictedInputType) -> Number
         "function": "CORR",
         "description": "Computes the correlation between two series, excluding missing values.",
         "search_terms": ["corr", "correlation", "r^2"],
+        "category": "MATH",
         "examples": [
             "=CORR(A, B)",
             "=CORR(B, A)"
@@ -146,6 +158,7 @@ def EXP(arg: NumberRestrictedInputType) -> NumberFunctionReturnType:
         "function": "EXP",
         "description": "Returns e, the base of the natural logarithm, raised to the power of passed series.",
         "search_terms": ["exp", "exponent", "log", "natural log"],
+        "category": "MATH",
         "examples": [
             "=EXP(data)",
             "=EXP(A)"
@@ -172,6 +185,7 @@ def FLOAT(arg: NumberRestrictedInputType) -> FloatFunctonReturnType:
         "function": "FLOAT",
         "description": "Converts a string series to a float series. Any values that fail to convert will return NaN.",
         "search_terms": ["number", "to number"],
+        "category": "MATH",
         "examples": [
             "=FLOAT(Prices_string)",
             "=FLOAT('123.123')"
@@ -197,6 +211,7 @@ def INT(arg: IntRestrictedInputType) -> IntFunctionReturnType:
         "function": "INT",
         "description": "Converts a string series to a int series. Any values that fail to convert will return 0.",
         "search_terms": ["number", "to integer"],
+        "category": "MATH",
         "examples": [
             "=INT(Prices_string)",
             "=INT('123')"
@@ -221,6 +236,7 @@ def KURT(arg: NumberRestrictedInputType) -> NumberFunctionReturnType:
         "function": "KURT",
         "description": "Computes the unbiased kurtosis, a measure of tailedness, of a series, excluding missing values.",
         "search_terms": ["kurtosis"],
+        "category": "MATH",
         "examples": [
             "=KURT(A)",
             "=KURT(A * B)"
@@ -248,6 +264,7 @@ def LOG(arg: NumberRestrictedInputType, base: Optional[NumberRestrictedInputType
         "function": "LOG",
         "description": "Calculates the logarithm of the passed series with an optional base.",
         "search_terms": ["log", "logarithm", "natural log"],
+        "category": "MATH",
         "examples": [
             "LOG(10) = 1",
             "LOG(100, 10) = 2"
@@ -286,6 +303,7 @@ def MAX(*argv: Union[NumberInputType, None, DatetimeRestrictedInputType]) -> Uni
         "function": "MAX",
         "description": "Returns the maximum value among the passed arguments.",
         "search_terms": ["max", "maximum", "minimum"],
+        "category": "MATH",
         "examples": [
             "MAX(10, 11)",
             "MAX(Old_Data, New_Data)"
@@ -347,6 +365,7 @@ def MIN(*argv: Union[NumberInputType, None, DatetimeRestrictedInputType]) -> Uni
         "function": "MIN",
         "description": "Returns the minimum value among the passed arguments.",
         "search_terms": ["min", "minimum", "maximum"],
+        "category": "MATH",
         "examples": [
             "MIN(10, 11)",
             "MIN(Old_Data, New_Data)"
@@ -404,7 +423,8 @@ def MULTIPLY(*argv: Optional[NumberInputType]) -> NumberFunctionReturnType:
     {
         "function": "MULTIPLY",
         "description": "Returns the product of two numbers.",
-        "search_terms": ["mulitply", "product"],
+        "search_terms": ["multiply", "product"],
+        "category": "MATH",
         "examples": [
             "MULTIPLY(2,3)",
             "MULTIPLY(A,3)"
@@ -440,6 +460,7 @@ def POWER(arg: NumberRestrictedInputType, power: NumberRestrictedInputType) -> N
         "function": "POWER",
         "description": "The POWER function can be used to raise a number to a given power.",
         "search_terms": ["power", "raise", "exponent", "square", "cube"],
+        "category": "MATH",
         "examples": [
             "POWER(4, 1/2)",
             "POWER(Dose, 2)"
@@ -470,6 +491,7 @@ def ROUND(arg: NumberRestrictedInputType, decimals: Optional[IntRestrictedInputT
         "function": "ROUND",
         "description": "Rounds a number to a given number of decimals.",
         "search_terms": ["round", "decimal", "integer"],
+        "category": "MATH",
         "examples": [
             "ROUND(1.3)",
             "ROUND(A, 2)"
@@ -487,21 +509,32 @@ def ROUND(arg: NumberRestrictedInputType, decimals: Optional[IntRestrictedInputT
     }
     """
 
+    def excel_round(x: Optional[Union[int, float]], decimals: int) -> Union[int, float, None]:
+        if x is None or pd.isna(x): 
+            return None
+
+        context = decimal.getcontext()
+        context.rounding = decimal.ROUND_HALF_UP
+        number = decimal.Decimal(x)
+        rounded_number = round(number, decimals)
+        return type(x)(rounded_number)
+
     # If no decimals option is passed, round to no decimals
     if decimals is None:
         decimals = 0
 
     if (isinstance(arg, int) or isinstance(arg, float)) and isinstance(decimals, int):
-        return round(arg, decimals) 
+        return excel_round(arg, decimals) 
 
     index = get_index_from_series(arg, decimals)
     arg = get_series_from_primitive_or_series(arg, index).fillna(np.nan)
     decimals = get_series_from_primitive_or_series(decimals, index).fillna(0)
 
     return pd.Series(
-        [round(num, dec) for num, dec in zip(arg, decimals)], # type: ignore
-        index=arg.index # type: ignore
+        [excel_round(num, decimal) for num, decimal in zip(arg, decimals)], # type: ignore
+        index=index
     )
+
 
 @cast_values_in_arg_to_type('arg', 'number')
 @handle_sheet_function_errors
@@ -511,6 +544,7 @@ def SKEW(arg: NumberRestrictedInputType) -> NumberFunctionReturnType:
         "function": "SKEW",
         "description": "Computes the skew of a series, excluding missing values.",
         "search_terms": [],
+        "category": "MATH",
         "examples": [
             "=SKEW(A)",
             "=SKEW(A * B)"
@@ -536,6 +570,7 @@ def STDEV(arg: NumberInputType) -> NumberFunctionReturnType:
         "function": "STDEV",
         "description": "Computes the standard deviation of a series, excluding missing values.",
         "search_terms": ["standard", "deviation", "standard", "distribution"],
+        "category": "MATH",
         "examples": [
             "=STDEV(A)",
             "=STDEV(A * B)"
@@ -566,6 +601,7 @@ def SUM(*argv: Optional[NumberInputType]) -> NumberFunctionReturnType:
         "function": "SUM",
         "description": "Returns the sum of the given numbers and series.",
         "search_terms": ["add"],
+        "category": "MATH",
         "examples": [
             "SUM(10, 11)",
             "SUM(A, B, D, F)",
@@ -592,6 +628,62 @@ def SUM(*argv: Optional[NumberInputType]) -> NumberFunctionReturnType:
         lambda previous_series, new_series: previous_series + new_series
     )
 
+@cast_values_in_all_args_to_type('number')
+@handle_sheet_function_errors
+def SUMPRODUCT(*argv: Union[pd.Series, pd.DataFrame]) -> NumberFunctionReturnType:
+    """
+    {
+        "function": "SUMPRODUCT",
+        "description": "Returns the sum of the product of the passed arguments.",
+        "search_terms": ["sum product", "sumproduct", "sum", "product", "weighted average"],
+        "category": "MATH",
+        "examples": [
+            "SUMPRODUCT(A:A, B:B)",
+            "SUMPRODUCT(A:B)"
+        ],
+        "syntax": "SUMPRODUCT(array1, [array2, ...])",
+        "syntax_elements": [{
+                "element": "array1",
+                "description": "The first array argument whose components you want to multiply and then add."
+            },
+            {
+                "element": "value2, ... [OPTIONAL]",
+                "description": "Additional series to multiply then add."
+            }
+        ]
+    }
+    """
+
+    # We need to make sure that all of the passed arguments are the same length
+    # so we can multiply them together. They must be all dataframes or all series
+    for arg in argv:
+        error = MitoError(
+            'invalid_args_error',
+            'SUMPRODUCT',
+            f"SUMPRODUCT requires all arguments to be the same dimensions.",
+            error_modal=False
+        )
+
+        length = len(arg)
+        if length != len(argv[0]):
+            raise error
+        
+        if type(arg) != type(argv[0]):
+            raise error
+        
+    if isinstance(argv[0], pd.Series):
+        # Put all the values into a single dataframe, prod the rows, and then
+        # sum the results
+        return pd.concat(argv, axis=1).fillna(1).prod(axis=1)
+    else:
+        # Multiply argv into a single dataframe - making the columns the same first
+        result = argv[0]
+        for arg in argv[1:]:
+            result = result.mul(arg, fill_value=1)
+
+        # And then sum the results
+        return result.sum().sum()
+        
 
 @cast_values_in_arg_to_type('arg', 'number')
 @handle_sheet_function_errors
@@ -601,6 +693,7 @@ def VALUE(arg: NumberRestrictedInputType) -> NumberFunctionReturnType:
         "function": "VALUE",
         "description": "Converts a string series to a number series. Any values that fail to convert will return an NaN.",
         "search_terms": ["number", "to number", "dtype", "convert", "parse"],
+        "category": "MATH",
         "examples": [
             "=VALUE(A)",
             "=VALUE('123')"
@@ -627,6 +720,7 @@ def VAR(arg: NumberInputType) -> NumberFunctionReturnType:
         "function": "VAR",
         "description": "Computes the variance of a series, excluding missing values.",
         "search_terms": ["variance"],
+        "category": "MATH",
         "examples": [
             "=VAR(A)",
             "=VAR(A - B)"
@@ -665,6 +759,7 @@ NUMBER_FUNCTIONS = {
     'ROUND': ROUND,
     'SKEW': SKEW,
     'SUM': SUM,
+    'SUMPRODUCT': SUMPRODUCT,
     'STDEV': STDEV,
     'VALUE': VALUE,
     'VAR': VAR

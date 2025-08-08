@@ -1,4 +1,5 @@
 .faq_card_container {
+
     /* 
         Reduce the padding so we can increase the size of the header to 
         make it easily clickable w/o making it look rediculous
@@ -22,20 +23,31 @@
     cursor: pointer;
 }
 
-.faq_card_container h1 {
-    font-size: 2rem;
+.faq_card_container li {
+    list-style-position: outside;
+    margin-left: 4rem;
 }
 
-.faq_card_container p:first-of-type {
+.faq_card_header_text {
+    font-size: 2rem;
+    color: white;
+}
+
+.faq_card_container *:first-child {
     margin-top: 0;
 }
+
 
 @media only screen and (min-width: 50em) { 
     .faq_card_container {
         max-width: 70rem;
     }
 
-    .header {
-        height: 70px;
+    .faq_card_container li { 
+        margin-left: 2rem;
+    }
+
+    .faq_card_header_text {
+        font-size: 1.25rem;
     }
 }

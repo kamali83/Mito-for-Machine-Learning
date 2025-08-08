@@ -1,4 +1,5 @@
 #!/bin/bash -eu
+set -e
 
 echo "Setting up the mitosheet development env"
 echo "This might take a few moments..."
@@ -17,14 +18,12 @@ rm -rf venv/
 python3 -m venv venv
 source venv/bin/activate
 
-# Switch to the mitosheet package, which we develop on by default
-python switch.py mitosheet
-
 # Install Python dependencies
 pip install -e ".[test, deploy]"
 
-# Install the npm dependences
+# Install the npm dependences, and build the JS 
 npm install
+npm run build
 
 # Setup JupyterLab development
 jupyter labextension develop . --overwrite

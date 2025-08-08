@@ -4,11 +4,19 @@
   "description": "Tests for mitosheet",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test:streamlit": "playwright test streamlit_ui_tests --retries=3",
+    "test:streamlit:demo": "playwright test streamlit_ui_tests/demos --retries=3",
+    "test": "playwright test --retries=3",
+    "test:streamlit:headed": "playwright test streamlit_ui_tests --headed",
+    "test:dash": "playwright test dash_ui_tests --retries=3 --project=\"chromium\"",
+    "test:jupyterlab": "playwright test jupyterlab_ui_tests --retries=3 --project=\"chromium\"",
+    "test:notebook": "playwright test notebook_ui_tests --retries=3 --project=\"chromium\""
   },
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@jupyterlab/galata": "^4.3.8"
+    "@jupyterlab/galata": "^4.3.8",
+    "@playwright/test": "^1.39.0",
+    "@types/node": "^20.8.7"
   }
 }

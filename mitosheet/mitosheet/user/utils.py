@@ -10,15 +10,15 @@ current user.
 import getpass
 import hashlib
 import os
-from datetime import datetime
 import sys
 from typing import Optional
 
 import pandas as pd
-from mitosheet._version import __version__, package_name
+from mitosheet._version import __version__
 from mitosheet.user.db import get_user_field
-from mitosheet.user.schemas import (UJ_MITOSHEET_ENTERPRISE, UJ_MITOSHEET_LAST_UPGRADED_DATE,
+from mitosheet.user.schemas import (UJ_MITOSHEET_ENTERPRISE,
                                     UJ_MITOSHEET_PRO)
+
 
 try:
     import mitosheet_helper_pro
@@ -30,6 +30,12 @@ try:
     MITOSHEET_HELPER_ENTERPRISE = True
 except ImportError:
     MITOSHEET_HELPER_ENTERPRISE = False
+
+try:
+    import mitosheet_private
+    MITOSHEET_PRIVATE = True
+except ImportError:
+    MITOSHEET_PRIVATE = False
 
 
 def is_running_test() -> bool:
@@ -62,6 +68,13 @@ def is_enterprise() -> bool:
     # This package overides the user.json
     if MITOSHEET_HELPER_ENTERPRISE:
         return MITOSHEET_HELPER_ENTERPRISE
+    
+    # Check if the config is set
+    mito_config_enterprise = os.environ.get('MITO_CONFIG_ENTERPRISE')
+    mito_config_enterprise_temp_license = os.environ.get('MITO_CONFIG_ENTERPRISE_TEMP_LICENSE')
+    from mitosheet.enterprise.mito_config import get_enterprise_from_config
+    if get_enterprise_from_config(mito_config_enterprise, mito_config_enterprise_temp_license):
+        return True
 
     return is_enterprise if is_enterprise is not None else False
 
@@ -75,9 +88,14 @@ def is_pro() -> bool:
     if MITOSHEET_HELPER_PRO:
         return MITOSHEET_HELPER_PRO
 
-    # If the current package is mitosheet-private, we activate Pro
-    if package_name == 'mitosheet-private':
-        return True
+    # This package overides the user.json
+    if MITOSHEET_PRIVATE:
+        return MITOSHEET_PRIVATE
+
+    # Check if the config is set
+    if os.environ.get('MITO_CONFIG_PRO') is not None:
+        from mitosheet.enterprise.mito_config import is_env_variable_set_to_true
+        return is_env_variable_set_to_true(os.environ.get('MITO_CONFIG_PRO', ''))
 
     # If you're on Mito Enterprise, then you get all Mito Pro features
     if is_enterprise():
@@ -96,38 +114,6 @@ def is_local_deployment() -> bool:
     """
     return not is_on_kuberentes_mito()  
 
-
-def should_upgrade_mitosheet() -> bool:
-    """
-    A helper function that calculates if a user should upgrade, which does so by 
-    checking if the user has upgraded in the past 21 days (3 weeks), since this is
-    about how often we release big features.
-
-    Always returns false if:
-    - it is not a local installation, for obvious reasons.
-    - if it has an admin package installed, as this is managed by an admin
-
-    NOTE: if the user clicks the upgrade button in the app, then we change the upgraded 
-    date to this date, so that the user doesn't get a bunch of annoying popups. This just
-    pushes back when they are annoyed to upgrade!
-    """
-    if not is_local_deployment():
-        return False
-    
-    from mitosheet.telemetry.telemetry_utils import MITOSHEET_HELPER_PRIVATE
-    if MITOSHEET_HELPER_PRO or MITOSHEET_HELPER_PRIVATE:
-        return False
-
-    # If it's mitosheet-private, then we don't give them the upgrade prompts
-    if package_name == 'mitosheet-private':
-        return False
-    
-    last_upgraded_date_stored = get_user_field(UJ_MITOSHEET_LAST_UPGRADED_DATE)
-    if last_upgraded_date_stored is None:
-        return False
-
-    mitosheet_last_upgraded_date = datetime.strptime(last_upgraded_date_stored, '%Y-%m-%d')
-    return (datetime.now() - mitosheet_last_upgraded_date).days > 21
 
 def get_pandas_version() -> str:
     """

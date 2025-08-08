@@ -5,6 +5,7 @@
 # Distributed under the terms of the GPL License.
 
 from copy import deepcopy
+from distutils.version import LooseVersion
 from typing import Any, Collection, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -15,14 +16,26 @@ from mitosheet.code_chunks.step_performers.filter_code_chunk import (
     combine_filter_strings, get_single_filter_string)
 from mitosheet.state import State
 from mitosheet.transpiler.transpile_utils import (
-    NEWLINE_TAB, column_header_list_to_transpiled_code,
-    column_header_to_transpiled_code)
+    NEWLINE_TAB, get_column_header_list_as_transpiled_code,
+    get_column_header_as_transpiled_code)
 from mitosheet.types import (ColumnHeader, ColumnHeaderWithFilter,
                              ColumnHeaderWithPivotTransform, ColumnID,
                              ColumnIDWithFilter, ColumnIDWithPivotTransform)
 from mitosheet.utils import is_prev_version
 
 USE_INPLACE_PIVOT = tuple([int(i) for i in pd.__version__.split('.')]) < (1, 5, 0)
+
+
+def get_new_column_header_from_column_header_with_pivot_transform(chwpt: ColumnHeaderWithPivotTransform) -> ColumnHeader:
+    from mitosheet.step_performers.pivot import PCT_NO_OP
+
+    column_header, transformation = chwpt['column_header'], chwpt['transformation']
+    # We need to turn the column header into a string before creating the new one, so that we can
+    # append to it for the new temporary transformation column
+    if transformation == PCT_NO_OP:
+        return column_header
+
+    return f'{str(column_header)} ({transformation})'
 
 
 def get_flatten_code(use_inplace_pivot: bool) -> str:
@@ -56,8 +69,6 @@ def build_args_code(
     Helper function for building an arg string, while leaving
     out empty arguments. 
     """
-    from mitosheet.step_performers.pivot import \
-        get_new_column_header_from_column_header_with_pivot_transform
 
     # Because there might have been temporary columns created by the pivot
     # transformations, we need to use these in our final args usage. NOTE: as in 
@@ -67,14 +78,14 @@ def build_args_code(
 
     args = []
     if len(final_pivot_rows) > 0:
-        args.append(f'index={column_header_list_to_transpiled_code(final_pivot_rows)},')
+        args.append(f'index={get_column_header_list_as_transpiled_code(final_pivot_rows)},')
 
     if len(final_pivot_columns) > 0:
-        args.append(f'columns={column_header_list_to_transpiled_code(final_pivot_columns)},')
+        args.append(f'columns={get_column_header_list_as_transpiled_code(final_pivot_columns)},')
 
     if len(values) > 0:
         values_keys = list(values.keys())
-        args.append(f'values={column_header_list_to_transpiled_code(values_keys)},')
+        args.append(f'values={get_column_header_list_as_transpiled_code(values_keys)},')
         args.append(f'aggfunc={values_to_functions_code(values)}')
         
     return NEWLINE_TAB.join(args)
@@ -85,7 +96,6 @@ class PivotCodeChunk(CodeChunk):
     def __init__(
         self, 
         prev_state: State, 
-        post_state: State, 
         sheet_index: int,
         destination_sheet_index: Optional[int],
         pivot_rows_column_ids_with_transforms: List[ColumnIDWithPivotTransform],
@@ -93,10 +103,11 @@ class PivotCodeChunk(CodeChunk):
         pivot_filters: List[ColumnIDWithFilter],
         values_column_ids_map: Dict[ColumnID, Collection[str]],
         flatten_column_headers: Optional[bool],
-        was_series: Optional[bool],
-        public_interface_version: int
+        public_interface_version: int,
+        new_df_name: str,
+        optional_code_that_successfully_executed: Optional[Tuple[List[str], List[str]]] = None
     ):
-        super().__init__(prev_state, post_state)
+        super().__init__(prev_state)
         self.sheet_index = sheet_index
         self.destination_sheet_index = destination_sheet_index
         self.pivot_rows_column_ids_with_transforms = pivot_rows_column_ids_with_transforms
@@ -104,18 +115,19 @@ class PivotCodeChunk(CodeChunk):
         self.pivot_filters_ids = pivot_filters
         self.values_column_ids_map = values_column_ids_map
         self.flatten_column_headers = flatten_column_headers
-        self.was_series = was_series
         self.public_interface_version = public_interface_version
 
-        self.old_df_name = self.post_state.df_names[self.sheet_index]
-        if self.destination_sheet_index is None:
-            self.new_df_name = self.post_state.df_names[-1]
-        else:
-            # If we're repivoting an existing pivot table, we have
-            # to make sure to overwrite the correct pivot table 
-            # by using the right name
-            self.new_df_name = self.post_state.df_names[self.destination_sheet_index]
+        if optional_code_that_successfully_executed is not None:
+            self.optional_code_that_successfully_executed = optional_code_that_successfully_executed
 
+        # On earlier pandas versions (e.g. 0.24.2), the pivot table function returned
+        # a series from the above function call. Thus, we need to move it to a df for
+        # all our other code run properly on it. This code should only run in early 
+        # versions of pandas
+        self.was_series = LooseVersion(pd.__version__) <= LooseVersion('1.0.0')
+
+        self.old_df_name = self.prev_state.df_names[self.sheet_index]
+        self.new_df_name = new_df_name
 
     def get_display_name(self) -> str:
         return 'Pivoted'
@@ -143,7 +155,11 @@ class PivotCodeChunk(CodeChunk):
             for column_id, value in self.values_column_ids_map.items()
         }
         pivot_filters: List[ColumnHeaderWithFilter] = [
-            {'column_header': self.prev_state.column_ids.get_column_header_by_id(self.sheet_index, pf['column_id']), 'filter': pf['filter']}
+            {
+                'column_header': self.prev_state.column_ids.get_column_header_by_id(self.sheet_index, pf['column_id']), 
+                'column_dtype': str(self.prev_state.dfs[self.sheet_index][pf['column_id']].dtype),
+                'filter': pf['filter']
+            }
             for pf in self.pivot_filters_ids
         ]
 
@@ -156,7 +172,7 @@ class PivotCodeChunk(CodeChunk):
         # First, filter down to the rows of the original dataframe that we need
         if len(pivot_filters) > 0:
             filter_strings = [
-                get_single_filter_string(self.old_df_name, pf['column_header'], pf['filter'])
+                get_single_filter_string(self.old_df_name, pf['column_header'], pf['column_dtype'], pf['filter'])
                 for pf in pivot_filters
             ]
             full_filter_string = combine_filter_strings('And', filter_strings)
@@ -167,7 +183,7 @@ class PivotCodeChunk(CodeChunk):
 
         # Drop any columns we don't need, to avoid issues where pandas freaks out
         # and says there is a non-1-dimensional grouper
-        column_headers_list = column_header_list_to_transpiled_code(list(set(pivot_rows + pivot_columns + list(values.keys()))))
+        column_headers_list = get_column_header_list_as_transpiled_code(list(set(pivot_rows + pivot_columns + list(values.keys()))))
         transpiled_code.append(f'tmp_df = {old_df_name}[{column_headers_list}].copy()')
 
         # Create any new temporary columns that are formed by the pivot transforms
@@ -202,7 +218,6 @@ class PivotCodeChunk(CodeChunk):
         if destination_sheet_index is not None and destination_sheet_index == other_destination_sheet_index:
             return PivotCodeChunk(
                 self.prev_state,
-                pivot_code_chunk.post_state,
                 pivot_code_chunk.sheet_index,
                 pivot_code_chunk.destination_sheet_index,
                 pivot_code_chunk.pivot_rows_column_ids_with_transforms,
@@ -210,8 +225,9 @@ class PivotCodeChunk(CodeChunk):
                 pivot_code_chunk.pivot_filters_ids,
                 pivot_code_chunk.values_column_ids_map,
                 pivot_code_chunk.flatten_column_headers,
-                pivot_code_chunk.was_series,
-                pivot_code_chunk.public_interface_version
+                pivot_code_chunk.public_interface_version,
+                pivot_code_chunk.new_df_name,
+                pivot_code_chunk.optional_code_that_successfully_executed
             )
 
         # If one of the pivots if creating the code chunk that the new one is overwriting, then we can optimize
@@ -220,7 +236,6 @@ class PivotCodeChunk(CodeChunk):
         if created_sheet_index is not None and created_sheet_index[0] == other_destination_sheet_index:
             return PivotCodeChunk(
                 self.prev_state,
-                pivot_code_chunk.post_state,
                 pivot_code_chunk.sheet_index,
                 pivot_code_chunk.destination_sheet_index,
                 pivot_code_chunk.pivot_rows_column_ids_with_transforms,
@@ -228,8 +243,9 @@ class PivotCodeChunk(CodeChunk):
                 pivot_code_chunk.pivot_filters_ids,
                 pivot_code_chunk.values_column_ids_map,
                 pivot_code_chunk.flatten_column_headers,
-                pivot_code_chunk.was_series,
-                pivot_code_chunk.public_interface_version
+                pivot_code_chunk.public_interface_version,
+                pivot_code_chunk.new_df_name,
+                pivot_code_chunk.optional_code_that_successfully_executed
             )
 
         return None
@@ -251,7 +267,6 @@ class PivotCodeChunk(CodeChunk):
         if edited_sheet_indexes is not None and len(edited_sheet_indexes) == 1 and edited_sheet_indexes[0] == destination_sheet_index:
             return PivotCodeChunk(
                 other_code_chunk.prev_state,
-                self.post_state,
                 self.sheet_index,
                 self.destination_sheet_index,
                 self.pivot_rows_column_ids_with_transforms,
@@ -259,24 +274,35 @@ class PivotCodeChunk(CodeChunk):
                 self.pivot_filters_ids,
                 self.values_column_ids_map,
                 self.flatten_column_headers,
-                self.was_series,
-                self.public_interface_version
+                self.public_interface_version,
+                self.new_df_name,
+                self.optional_code_that_successfully_executed
             )
 
         return None
 
     def get_created_sheet_indexes(self) -> Optional[List[int]]:
         if self.destination_sheet_index is None:
-            return [len(self.post_state.dfs) - 1]
+            return [len(self.prev_state.dfs)]
         else:
             # Note: editing a dataframe does not create a sheet index, it 
             # overwrites it instead. See get_edited_sheet_indexes below
             return None
+        
+    def get_source_sheet_indexes(self) -> List[int]:
+        return [self.sheet_index]
 
     def get_edited_sheet_indexes(self) -> List[int]:
         if self.destination_sheet_index is not None:
             return [self.destination_sheet_index]
         return []
+    
+    def can_be_reordered_with(self, code_chunk: CodeChunk) -> bool:
+        """
+        A pivot either creates or edits a sheet. In either case, we don't
+        want to reorder around it as this may cause bugs -- so we don't. 
+        """
+        return False
 
 
 def get_code_for_transform_columns(df_name: str, column_headers_with_transforms: List[ColumnHeaderWithPivotTransform]) -> List[str]:
@@ -286,8 +312,7 @@ def get_code_for_transform_columns(df_name: str, column_headers_with_transforms:
         PCT_DATE_MONTH_DAY, PCT_DATE_QUARTER, PCT_DATE_SECOND, PCT_DATE_WEEK,
         PCT_DATE_YEAR, PCT_DATE_YEAR_MONTH, PCT_DATE_YEAR_MONTH_DAY,
         PCT_DATE_YEAR_MONTH_DAY_HOUR, PCT_DATE_YEAR_MONTH_DAY_HOUR_MINUTE,
-        PCT_DATE_YEAR_QUARTER, PCT_NO_OP,
-        get_new_column_header_from_column_header_with_pivot_transform)        
+        PCT_DATE_YEAR_QUARTER, PCT_NO_OP)        
 
     code = []
     for chwpt in column_headers_with_transforms:
@@ -299,41 +324,41 @@ def get_code_for_transform_columns(df_name: str, column_headers_with_transforms:
         # append to it for the new temporary transformation column
         new_column_header = get_new_column_header_from_column_header_with_pivot_transform(chwpt)
         if transformation == PCT_DATE_YEAR:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.year')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.year')
         if transformation == PCT_DATE_QUARTER:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.quarter')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.quarter')
         if transformation == PCT_DATE_MONTH:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.month')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.month')
         if transformation == PCT_DATE_WEEK:
             if is_prev_version(pd.__version__, '1.0.0'):
-                code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.week')
+                code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.week')
             else:
-                code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.isocalendar().week.astype(int)')
+                code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.isocalendar().week.astype(int)')
         if transformation == PCT_DATE_DAY_OF_MONTH:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.day')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.day')
         if transformation == PCT_DATE_DAY_OF_WEEK:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.weekday')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.weekday')
         if transformation == PCT_DATE_HOUR:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.hour')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.hour')
         if transformation == PCT_DATE_MINUTE:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.minute')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.minute')
         if transformation == PCT_DATE_SECOND:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.second')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.second')
         if transformation == PCT_DATE_YEAR_MONTH_DAY_HOUR_MINUTE:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d %H:%M")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d %H:%M")')
         if transformation == PCT_DATE_YEAR_MONTH_DAY_HOUR:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d %H")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d %H")')
         if transformation == PCT_DATE_YEAR_MONTH_DAY:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%Y-%m-%d")')
         if transformation == PCT_DATE_YEAR_MONTH:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%Y-%m")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%Y-%m")')
         if transformation == PCT_DATE_YEAR_QUARTER:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.year.astype(str) + "-Q" + {df_name}[{column_header_to_transpiled_code(column_header)}].dt.quarter.astype(str)')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.year.astype(str) + "-Q" + {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.quarter.astype(str)')
         if transformation == PCT_DATE_MONTH_DAY:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%m-%d")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%m-%d")')
         if transformation == PCT_DATE_DAY_HOUR:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%d %H")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%d %H")')
         if transformation == PCT_DATE_HOUR_MINUTE:
-            code.append(f'{df_name}[{column_header_to_transpiled_code(new_column_header)}] = {df_name}[{column_header_to_transpiled_code(column_header)}].dt.strftime("%H:%M")')
+            code.append(f'{df_name}[{get_column_header_as_transpiled_code(new_column_header)}] = {df_name}[{get_column_header_as_transpiled_code(column_header)}].dt.strftime("%H:%M")')
 
     return code

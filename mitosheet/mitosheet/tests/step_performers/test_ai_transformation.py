@@ -7,6 +7,7 @@
 Contains tests for AI Transformation
 """
 
+import datetime
 import pandas as pd
 import pytest
 from mitosheet.tests.test_utils import create_mito_wrapper
@@ -147,6 +148,33 @@ df2
             pd.DataFrame({'a': [123]})
         ]
     ),
+    # Rename two headers to the same thing fails
+    (
+        [
+            pd.DataFrame({'A': [1, 2, 3], 'B': [1.0, 2.0, 3.0]})
+        ],
+        """
+df1.rename(columns={'A': 'B', 'B': 'B'}, inplace=True)
+""",
+        [
+            pd.DataFrame({'A': [1, 2, 3], 'B': [1.0, 2.0, 3.0]})
+        ]
+    ),
+    # Split a date and time into two components
+    (
+        [
+            pd.DataFrame({'Date': pd.to_datetime(['1997-07-16T19:20'])})
+        ],
+        """
+import pandas as pd
+
+
+df1[['Date', 'Time']] = df1['Date'].apply(lambda x: pd.Series([x.date(), x.time()]))
+""",
+        [
+            pd.DataFrame({'Date': [datetime.date(1997, 7, 16)], 'Time': [datetime.time(19, 20)]})
+        ]
+    ),
 ]
 @pytest.mark.parametrize("input_dfs, edited_completion, output_dfs", AI_TRANSFORMATION_TESTS)
 def test_ai_transformation(input_dfs, edited_completion, output_dfs):
@@ -157,3 +185,10 @@ def test_ai_transformation(input_dfs, edited_completion, output_dfs):
     assert len(mito.dfs) == len(output_dfs)
     for actual, expected in zip(mito.dfs, output_dfs):
         assert actual.equals(expected) 
+
+def test_get_modified_dataframe_recon_in_result():
+    mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3]}))
+    mito.ai_transformation('fake user input', 'fake version', 'fake prompt', 'fake_completion', "df1.drop(columns=['A'], inplace=True)")
+
+    # Get the final execution data
+    assert len(mito.mito_backend.steps_manager.steps_including_skipped[-1].execution_data['result']['modified_dataframes_recons']) > 0

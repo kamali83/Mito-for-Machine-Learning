@@ -3,14 +3,14 @@
 
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
-from copy import copy
 from typing import Any, Dict, List, Optional, Set, Tuple
+
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.code_chunks.empty_code_chunk import EmptyCodeChunk
-
 from mitosheet.state import State
+from mitosheet.step_performers.graph_steps.graph_utils import get_graph_index_by_graph_id
 from mitosheet.step_performers.step_performer import StepPerformer
-from mitosheet.step_performers.utils import get_param
+from mitosheet.step_performers.utils.utils import get_param
 from mitosheet.types import GraphID
 
 
@@ -31,11 +31,10 @@ class GraphDeleteStepPerformer(StepPerformer):
     def execute(cls, prev_state: State, params: Dict[str, Any]) -> Tuple[State, Optional[Dict[str, Any]]]:
         graph_id: GraphID = get_param(params, 'graph_id')
 
-        # Create a new step and save the parameters
         post_state = prev_state.copy()
 
-        # Execute the graph delete
-        del post_state.graph_data_dict[graph_id]
+        graph_index = get_graph_index_by_graph_id(post_state.graph_data_array, graph_id)
+        del post_state.graph_data_array[graph_index]
 
         return post_state, {
             'pandas_processing_time': 0 # No time spent on pandas, only metadata changes
@@ -45,7 +44,6 @@ class GraphDeleteStepPerformer(StepPerformer):
     def transpile(
         cls,
         prev_state: State,
-        post_state: State,
         params: Dict[str, Any],
         execution_data: Optional[Dict[str, Any]],
     ) -> List[CodeChunk]:
@@ -54,7 +52,6 @@ class GraphDeleteStepPerformer(StepPerformer):
         return [
             EmptyCodeChunk(
                 prev_state, 
-                post_state, 
                 'Deleted graph',
                 'Deleted a graph',
             )

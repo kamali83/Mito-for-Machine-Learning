@@ -8,14 +8,15 @@
 import { JupyterFrontEnd, JupyterFrontEndPlugin } from '@jupyterlab/application';
 import { ToolbarButton } from '@jupyterlab/apputils';
 import { INotebookTracker, NotebookActions } from '@jupyterlab/notebook';
-import { mitoJLabIcon } from './components/icons/JLabIcon/MitoIcon';
-import MitoAPI from './jupyter/api';
+import { mitoJLabIcon } from './jupyter/MitoIcon';
+import { getArgsFromMitosheetCallCode, getCodeString, getLastNonEmptyLine, hasCodeCellBeenEditedByUser } from './jupyter/code';
 import { LabComm } from './jupyter/comm';
 import {
     getCellAtIndex, getCellCallingMitoshetWithAnalysis, getCellText, getMostLikelyMitosheetCallingCell, getParentMitoContainer, isEmptyCell, tryOverwriteAnalysisToReplayParameter, tryWriteAnalysisToReplayParameter, writeToCell
 } from './jupyter/lab/extensionUtils';
-import { PublicInterfaceVersion } from './types';
-import { containsGeneratedCodeOfAnalysis, getArgsFromMitosheetCallCode, getCodeString, getLastNonEmptyLine } from './utils/code';
+import { MitoAPI, PublicInterfaceVersion } from './mito';
+import { MITO_TOOLBAR_OPEN_SEARCH_ID, MITO_TOOLBAR_REDO_ID, MITO_TOOLBAR_UNDO_ID } from './mito/components/toolbar/Toolbar';
+import { getOperatingSystem, keyboardShortcuts } from './mito/utils/keyboardShortcuts';
 
 const registerMitosheetToolbarButtonAdder = (tracker: INotebookTracker) => {
 
@@ -58,11 +59,22 @@ function activateMitosheetExtension(
             const kernelID = args.kernelID;
             const commTargetID = args.commTargetID;
 
-            // First, get the kernel with the correct kernel id
-            const currentNotebook = tracker.find((nb) => {
-                return nb.sessionContext.session?.kernel?.id === kernelID
-            });
-            const currentKernel = currentNotebook?.sessionContext?.session?.kernel;
+
+            let currentKernel = undefined;
+            if (kernelID === 'kernel-00000000-0000-0000-0000-000000000000') {
+                // If we get a dummy kernel ID, we are in a jupyterlite instance, so we 
+                // just get the current kernel as this is our best guess as to what the
+                // kernel is
+                currentKernel = tracker.currentWidget?.context.sessionContext.session?.kernel;
+            } else {
+                // If we have a kernel ID, get the kernel with the correct kernel id
+                const currentNotebook = tracker.find((nb) => {
+                    return nb.sessionContext.session?.kernel?.id === kernelID
+                });
+                currentKernel = currentNotebook?.sessionContext?.session?.kernel;
+            }
+
+            
 
             // If there is no kernel with this ID, then we know the kernel has been restarted, and so 
             // we tell the user this
@@ -126,9 +138,14 @@ function activateMitosheetExtension(
             const codeLines = args.code as string[];
             const telemetryEnabled = args.telemetryEnabled as boolean;
             const publicInterfaceVersion = args.publicInterfaceVersion as PublicInterfaceVersion;
+            const triggerUserEditedCodeDialog = args.triggerUserEditedCodeDialog as (codeWithoutUserEdits: string[], codeWithUserEdits: string[]) => void;
+            const overwriteIfUserEditedCode = args.overwriteIfUserEditedCode as boolean | undefined;
 
-            const code = getCodeString(analysisName, codeLines, telemetryEnabled, publicInterfaceVersion);
+            // This is the last saved analysis' code, which we use to check if the user has changed
+            // the code in the cell. If they have, we don't want to overwrite their changes automatically.
+            const oldCode = args.oldCode as string[];
             
+            const code = getCodeString(analysisName, codeLines, telemetryEnabled, publicInterfaceVersion);
             // Find the cell that made the mitosheet.sheet call, and if it does not exist, give
             // up immediately
             const mitosheetCallCellAndIndex = getCellCallingMitoshetWithAnalysis(tracker, analysisName);
@@ -148,12 +165,23 @@ function activateMitosheetExtension(
             const activeCellIndex = notebook.activeCellIndex;
 
             const codeCell = getCellAtIndex(cells, mitosheetCallIndex + 1);
+            const codeCellText = getCellText(codeCell);
 
-            if (isEmptyCell(codeCell) || containsGeneratedCodeOfAnalysis(getCellText(codeCell), analysisName)) {
+
+            // If the user has edited the code and they haven't chosen whether or not to overwrite the contents of the cell,
+            // trigger the dialog to ask them. 
+            if (overwriteIfUserEditedCode === undefined && !isEmptyCell(codeCell) && hasCodeCellBeenEditedByUser(oldCode, codeCellText)) {
+                triggerUserEditedCodeDialog(oldCode, codeCellText.split('\n'));
+                return;
+            // Only write to the cell if either of the following are true:
+            // 1. The user has authorized overwriting the cell
+            // 2. The cell hasn't been edited by the user
+            // AND the cell exists. If the cell doesn't exist we can't write to it!
+            } else if (codeCell !== undefined && (overwriteIfUserEditedCode || !hasCodeCellBeenEditedByUser(oldCode, codeCellText))) {
                 writeToCell(codeCell, code)
             } else {
                 // If we cannot write to the cell below, we have to go back a new cell below, 
-                // which can eb a bit of an involve process
+                // which can be a bit of an involve process
                 if (mitosheetCallIndex !== activeCellIndex) {
                     // We have to move our selection back up to the cell that we 
                     // make the mitosheet call to 
@@ -300,40 +328,37 @@ function activateMitosheetExtension(
      * Thus, for now, we split up our keyboard shortcut handling across multiple places.
      * We will address this in the future, when we can figure out why it is occuring!
      */
+    for (const shortcut of keyboardShortcuts) {
+        // Only add the keyboard shortcut if it has a jupyterLabAction defined. 
+        if (shortcut.jupyterLabCommand !== undefined) {
+            const operatingSystem = getOperatingSystem();
+            const keyCombo = operatingSystem === 'mac' ? shortcut.macKeyCombo : shortcut.winKeyCombo
 
-    /* 
-        To make Command + F focus on search, we add these commands as a key-binding
-        that specifically is captured inside the mito-container.
-
-        If Command + F is pressed in this context, we go and get the search input, and
-        focus on it, so the user can just starting typing in it!
-    */
-    app.commands.addKeyBinding({
-        command: 'mitosheet:focus-on-search',
-        args: {},
-        keys: ['Accel F'],
-        selector: '.mito-container'
-    });
-    app.commands.addCommand('mitosheet:focus-on-search', {
+            app.commands.addKeyBinding({
+                // Note: This action should be added as a command as well.
+                // See app.commands.addCommand('mitosheet:open-search', ...) 
+                command: shortcut.jupyterLabCommand,
+                args: {},
+                selector: '.mito-container',
+                // TODO: if there are multiple keys or the shortcut doesn't use the "accel" key, this won't work.
+                keys: ['Accel '+keyCombo.keys[0].toUpperCase()]
+            });
+        }
+    }
+    app.commands.addCommand('mitosheet:open-search', {
         label: 'Focuses on search of the currently selected mito notebook',
         execute: async (): Promise<void> => {
             // First, get the mito container that this element is a part of
             const mitoContainer = getParentMitoContainer();
 
             // Get the search input, and click + focus on it
-            const searchInput = mitoContainer?.querySelector('#action-search-bar-id') as HTMLInputElement | null;
+            const searchButton = mitoContainer?.querySelector(`#${MITO_TOOLBAR_OPEN_SEARCH_ID}`) as HTMLInputElement | null;
 
             // Focusing on the searchInput so that we begin typing there
-            searchInput?.focus();
+            searchButton?.click();
         }
     });
 
-    app.commands.addKeyBinding({
-        command: 'mitosheet:mito-undo',
-        args: {},
-        keys: ['Accel Z'],
-        selector: '.mito-container'
-    });
     app.commands.addCommand('mitosheet:mito-undo', {
         label: 'Clicks the undo button once',
         execute: async (): Promise<void> => {
@@ -346,17 +371,11 @@ function activateMitosheetExtension(
             }
 
             // Get the undo button, and click it
-            const undoButton = mitoContainer?.querySelector('#mito-undo-button') as HTMLDivElement | null;
+            const undoButton = mitoContainer?.querySelector(`#${MITO_TOOLBAR_UNDO_ID}`) as HTMLDivElement | null;
             undoButton?.click()
         }
     });
 
-    app.commands.addKeyBinding({
-        command: 'mitosheet:mito-redo',
-        args: {},
-        keys: ['Accel Y'],
-        selector: '.mito-container'
-    });
     app.commands.addCommand('mitosheet:mito-redo', {
         label: 'Clicks the redo button once',
         execute: async (): Promise<void> => {
@@ -369,7 +388,7 @@ function activateMitosheetExtension(
             }
 
             // Get the undo button, and click it
-            const redoButton = mitoContainer?.querySelector('#mito-redo-button') as HTMLDivElement | null;
+            const redoButton = mitoContainer?.querySelector(`#${MITO_TOOLBAR_REDO_ID}`) as HTMLDivElement | null;
             redoButton?.click()
         }
     });

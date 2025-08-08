@@ -72,6 +72,12 @@ def get_location() -> str:
         return 'location_google_colab'
     elif is_in_vs_code():
         return 'location_vs_code'
+    elif is_streamlit():
+        return 'location_streamlit'
+    elif is_dash():
+        return 'location_dash'
+    elif is_jupyterlite():
+        return 'location_jupyterlite'
     elif notebook and (lab_running and not notebook_running):
         return 'location_jupyter_lab'
     elif notebook and (not lab_running and notebook_running):
@@ -95,3 +101,64 @@ def _is_docker() -> bool:
 IS_DOCKER = _is_docker()
 def is_docker() -> bool:
     return IS_DOCKER
+
+
+
+def is_jupyterlite() -> bool:
+    """
+    We do our best to guess if you are in jupyterlite, if:
+    1. You have pyodide installed
+    2. You cannot start a thread
+    """
+    try:
+        import pyodide
+        
+        try:
+            import threading
+            threading.Thread(target=lambda x: x).start()
+        except RuntimeError:
+            return True
+
+    except ImportError:
+        pass
+
+    return False
+
+def is_streamlit() -> bool:
+    try:
+        # TODO: have to handle versions of streamlit that don't have this
+        # or it's in different places: https://discuss.streamlit.io/t/how-to-check-if-code-is-run-inside-streamlit-and-not-e-g-ipython/23439/8
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        return get_script_run_ctx() is not None
+    except ModuleNotFoundError:
+        return False
+    
+_IS_DASH = False
+    
+def is_dash() -> bool:
+    global _IS_DASH
+    # If we are ever in dash, we always are, so we can avoid work. Notably, because the dash app starts after the Mito Backend is created
+    # we do have to check multiple times. 
+    if _IS_DASH:
+        return True
+    
+    try:
+        
+        import dash
+        from flask import current_app
+
+        # If any of these routes are defined, then we are in a dash app
+        dash_routes = [
+            '/_dash-dependencies',
+            '/_dash-component-suites',
+            '/_dash-layout'
+        ]
+
+        for rule in current_app.url_map.iter_rules():
+            for dash_route in dash_routes:
+                if dash_route in str(rule):
+                    return True
+
+    except:
+        pass
+    return False

@@ -6,6 +6,7 @@
 
 from typing import Any, Dict, List, Optional, Set, Type
 import json
+from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.step_performers.step_performer import StepPerformer
 from mitosheet.step_performers.column_steps.set_column_formula import SetColumnFormulaStepPerformer
 from mitosheet.step_performers.filter import FilterStepPerformer
@@ -63,6 +64,7 @@ class Step:
         # work if it has already been done. See simple_import for an example
         self.execution_data = execution_data if execution_data is not None else {}
 
+
     @property
     def dfs(self):
         return self.post_state.dfs
@@ -92,12 +94,12 @@ class Step:
         return self.post_state.df_formats
 
     @property
-    def graph_data_dict(self) -> Dict[str, Dict[str, Any]]:
+    def graph_data_array(self) -> List[Dict[str, Any]]:
         """
-        graph_data_dict contains all of the parameters used to construct the graph,
+        graph_data_array contains all of the parameters used to construct the graph,
         the actual graph html & javascript, and the generated code for all of the existing graphs in Mito.
         """
-        return self.final_defined_state.graph_data_dict
+        return self.final_defined_state.graph_data_array
 
     @property
     def step_performer(self) -> Type[StepPerformer]:
@@ -118,7 +120,7 @@ class Step:
         state are optional, but we also need a step to have a defined state
         """
         return self.prev_state if self.prev_state is not None else \
-            (self.post_state if self.post_state is not None else State([]))
+            (self.post_state if self.post_state is not None else State([], public_interface_version=1))
 
     @property
     def final_defined_state(self) -> State:
@@ -127,9 +129,9 @@ class Step:
         state are optional, but we also need a step to have a defined state
         """
         return self.post_state if self.post_state is not None else \
-            (self.prev_state if self.prev_state is not None else State([]))
+            (self.prev_state if self.prev_state is not None else State([], 1))
 
-    def set_prev_state_and_execute(self, new_prev_state: State) -> bool:
+    def set_prev_state_and_execute(self, new_prev_state: State, previous_steps: List["Step"]) -> bool:
         """
         Changes the prev_state of this step, which in turns triggers
         a reexecution with the same parameters. 
@@ -144,7 +146,9 @@ class Step:
         execution actually occured.
         """        
         # Saturate the event to get up to date parameters
-        params = self.step_performer.saturate(new_prev_state, self.params)
+        # TODO: this should fill in the execution data - hopefully
+        # we can get all of it without executing. I think we probably can
+        params = self.step_performer.saturate(new_prev_state, self.params, previous_steps)
 
         # Actually execute the data transformation
         post_state_and_execution_data = self.step_performer.execute(new_prev_state, params)
@@ -153,6 +157,7 @@ class Step:
             # If we don't get anything new back, then we just make this
             # step a no-op, and don't do anything
             (new_post_state, execution_data) = post_state_and_execution_data
+
         else:
             # Sometimes step execution returns None, which functionally means that 
             # nothing changed in the step (but we need not error). In this case, we

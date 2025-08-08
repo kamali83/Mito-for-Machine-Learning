@@ -12,10 +12,39 @@
     /* These in pair make it so less than the max height will just take up the space it needs, and anything larger scrolls */
     overflow: auto;
 
-    border: 0.5px solid var(--mito-legacy-gray);
+    border: 0.5px solid var(--mito-text-light);
     box-sizing: border-box;
     border-radius: 3px;
-    background-color: #F8F8F8;
+    background-color: var(--mito-background-off);
+}
+
+.caution-text-container {
+    background-color: var(--mito-status-warning);
+    border: 1px solid var(--mito-status-warning-dark);
+    display: flex;
+    padding: 5px;
+    align-items: center;
+    margin: 5px 0;
+    width: fit-content;
+}
+
+.expandable-caution-text-container {
+    flex-direction: column;
+}
+
+.caution-text-container svg {
+    padding: 0 5px 0 0;
+}
+
+.caution-text-container svg:hover line {
+    stroke-width: 3px;
+}
+
+.caution-text {
+    color: var(--mito-status-warning-dark);
+    font-size: 11px;
+    padding-right: 4px;
+    word-break: break-word;
 }
 
 .multi-toggle-box-row {
@@ -26,13 +55,13 @@
 }
 
 .multi-toggle-box-row:hover {
-    background-color: var(--mito-light-blue);
+    background-color: var(--mito-background-highlight);
 }
 
 .multi-toggle-box-row-selected {
-    background-color: var(--mito-light-blue);
+    background-color: var(--mito-background-highlight);
 }
 
 .multi-toggle-box-row-disabled {
-    color: var(--mito-medium-gray) !important;
+    opacity: 70%;
 }

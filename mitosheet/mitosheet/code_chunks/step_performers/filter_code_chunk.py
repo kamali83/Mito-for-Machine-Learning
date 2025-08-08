@@ -6,12 +6,13 @@
 
 
 from copy import copy
+from datetime import date
 from typing import List, Optional, Tuple, Union
 
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.is_type_utils import is_datetime_dtype
 from mitosheet.state import State
-from mitosheet.step_performers.filter import (
+from mitosheet.types import (
     FC_BOOLEAN_IS_FALSE, FC_BOOLEAN_IS_TRUE, FC_DATETIME_EXACTLY,
     FC_DATETIME_GREATER, FC_DATETIME_GREATER_THAN_OR_EQUAL, FC_DATETIME_LESS,
     FC_DATETIME_LESS_THAN_OR_EQUAL, FC_DATETIME_NOT_EXACTLY, FC_EMPTY,
@@ -20,11 +21,12 @@ from mitosheet.step_performers.filter import (
     FC_NUMBER_LESS, FC_NUMBER_LESS_THAN_OR_EQUAL, FC_NUMBER_LOWEST,
     FC_NUMBER_NOT_EXACTLY, FC_STRING_CONTAINS, FC_STRING_DOES_NOT_CONTAIN,
     FC_STRING_ENDS_WITH, FC_STRING_EXACTLY, FC_STRING_NOT_EXACTLY,
-    FC_STRING_STARTS_WITH)
+    FC_STRING_STARTS_WITH, FC_STRING_CONTAINS_CASE_INSENSITIVE)
 from mitosheet.transpiler.transpile_utils import (
-    column_header_to_transpiled_code, list_to_string_without_internal_quotes)
+    get_column_header_as_transpiled_code, get_list_as_string_without_internal_quotes)
 from mitosheet.types import (ColumnHeader, ColumnID, ColumnIDWithFilterGroup,
                              Filter, FilterGroup, OperatorType)
+import pandas as pd
 
 # Dict used when a filter condition is only used by one filter
 FILTER_FORMAT_STRING_DICT = {
@@ -52,6 +54,7 @@ FILTER_FORMAT_STRING_DICT = {
     FC_STRING_NOT_EXACTLY: "{df_name}[{transpiled_column_header}] != {value}",
     FC_STRING_STARTS_WITH: "{df_name}[{transpiled_column_header}].str.startswith({value}, na=False)",
     FC_STRING_ENDS_WITH: "{df_name}[{transpiled_column_header}].str.endswith({value}, na=False)",
+    FC_STRING_CONTAINS_CASE_INSENSITIVE: "{df_name}[{transpiled_column_header}].str.contains({value}, na=False, regex=False, case=False)",
     # DATES
     FC_DATETIME_EXACTLY: "{df_name}[{transpiled_column_header}] == pd.to_datetime({value})",
     FC_DATETIME_NOT_EXACTLY: "{df_name}[{transpiled_column_header}] != pd.to_datetime({value})",
@@ -144,6 +147,10 @@ FILTER_FORMAT_STRING_MULTIPLE_VALUES_DICT = {
         "Or": "{df_name}[{transpiled_column_header}].apply(lambda val: any(str(val).endswith(s) for s in {values}))",
         "And": "{df_name}[{transpiled_column_header}].apply(lambda val: all(str(val).endswith(s) for s in {values}))",
     },
+    FC_STRING_CONTAINS_CASE_INSENSITIVE: {
+        "Or": "{df_name}[{transpiled_column_header}].apply(lambda val: any(s.upper() in str(val).upper() for s in {values}))",
+        "And": "{df_name}[{transpiled_column_header}].apply(lambda val: all(s.upper() in str(val).upper() for s in {values}))",
+    },
     FC_DATETIME_EXACTLY: {
         "Or": "{df_name}[{transpiled_column_header}].isin({values})",
         "And": "{df_name}[{transpiled_column_header}].apply(lambda val: all(val == d for d in {values}))",
@@ -175,7 +182,7 @@ FILTER_FORMAT_STRING_MULTIPLE_VALUES_DICT = {
 OPERATOR_SIGNS = {"Or": "|", "And": "&"}
 
 def get_single_filter_string(
-    df_name: str, column_header: ColumnHeader, filter_: Filter
+    df_name: str, column_header: ColumnHeader, column_dtype: str, filter_: Filter
 ) -> str:
     """
     Transpiles a specific filter to a fitler string, to be used
@@ -184,8 +191,16 @@ def get_single_filter_string(
     condition = filter_["condition"]
     value = filter_["value"]
 
-    transpiled_column_header = column_header_to_transpiled_code(column_header)
-    value = column_header_to_transpiled_code(value)
+    # When users are mid-way through typing a date in the UI, it might not be valid yet.
+    # To prevent throwing errors, we set it to the minimum date
+    if is_datetime_dtype(column_dtype):
+        try: 
+            pd.to_datetime(value)
+        except:
+            value = pd.Timestamp.min + pd.Timedelta(seconds=1)
+
+    transpiled_column_header = get_column_header_as_transpiled_code(column_header)
+    value = get_column_header_as_transpiled_code(value)
 
     return FILTER_FORMAT_STRING_DICT[condition].format(
         df_name=df_name, transpiled_column_header=transpiled_column_header, value=value
@@ -209,12 +224,12 @@ def get_multiple_filter_string(
     if is_datetime_dtype(column_dtype):
         values = [f'\'{filter["value"]}\'' for filter in filters]
         values = (
-            "pd.to_datetime(" + list_to_string_without_internal_quotes(values) + ")"
+            "pd.to_datetime(" + get_list_as_string_without_internal_quotes(values) + ")"
         )
     else:
         values = [filter["value"] for filter in filters]
 
-    transpiled_column_header = column_header_to_transpiled_code(column_header)
+    transpiled_column_header = get_column_header_as_transpiled_code(column_header)
 
     return FILTER_FORMAT_STRING_MULTIPLE_VALUES_DICT[condition][
         original_operator
@@ -284,7 +299,7 @@ def create_filter_string_for_condition(
     elif len(filters_with_condition) == 1:
         # Use the single filter condition
         return get_single_filter_string(
-            df_name, column_header, filters_with_condition[0]
+            df_name, column_header, column_dtype, filters_with_condition[0]
         )
     elif len(filters_with_condition) > 1:
         # Use the multiple filter condition
@@ -375,25 +390,24 @@ def get_entire_filter_string(state: State, sheet_index: int, operator: OperatorT
 
 class FilterCodeChunk(CodeChunk):
 
-    def __init__(self, prev_state: State, post_state: State, sheet_index: int, column_ids_with_filter_groups: List[ColumnIDWithFilterGroup]):
-        super().__init__(prev_state, post_state)
+    def __init__(self, prev_state: State, sheet_index: int, column_ids_with_filter_groups: List[ColumnIDWithFilterGroup]):
+        super().__init__(prev_state)
         self.sheet_index: int = sheet_index
         self.column_ids_with_filter_groups = column_ids_with_filter_groups
 
-        self.df_name = self.post_state.df_names[self.sheet_index]
-
+        self.df_name = self.prev_state.df_names[self.sheet_index]
+        column_ids = [f['column_id'] for f in self.column_ids_with_filter_groups]
+        self.column_headers = self.prev_state.column_ids.get_column_headers_by_ids(self.sheet_index, column_ids)
 
     def get_display_name(self) -> str:
         return 'Filtered'
     
     def get_description_comment(self) -> str:
-        column_ids = [f['column_id'] for f in self.column_ids_with_filter_groups]
-        column_headers = self.post_state.column_ids.get_column_headers_by_ids(self.sheet_index, column_ids)
-        return f'Filtered {", ".join(map(str, column_headers))}'
+        return f'Filtered {", ".join(map(str, self.column_headers))}'
 
     def get_code(self) -> Tuple[List[str], List[str]]:
         all_filter_strings_with_none = [
-            get_entire_filter_string(self.post_state, self.sheet_index, f['filter']["operator"], f['filter']["filters"], f['column_id'])
+            get_entire_filter_string(self.prev_state, self.sheet_index, f['filter']["operator"], f['filter']["filters"], f['column_id'])
             for f in self.column_ids_with_filter_groups
         ]
         all_filter_strings = [fs for fs in all_filter_strings_with_none if fs is not None]
@@ -402,9 +416,10 @@ class FilterCodeChunk(CodeChunk):
             return [], []
         else:
             entire_filter_string = combine_filter_strings('And', all_filter_strings, split_lines=True)
+            includes_pandas = 'pd.' in entire_filter_string
             return [
                 f"{self.df_name} = {self.df_name}[{entire_filter_string}]",
-            ], []
+            ], [] if not includes_pandas else ['import pandas as pd']
 
     def _combine_right_with_filter_code_chunk(self, filter_code_chunk: "FilterCodeChunk") -> Optional['CodeChunk']:
         if not self.params_match(filter_code_chunk, ['sheet_index']):
@@ -415,7 +430,6 @@ class FilterCodeChunk(CodeChunk):
 
         return FilterCodeChunk(
             self.prev_state,
-            filter_code_chunk.post_state,
             self.sheet_index,
             column_ids_with_filter_groups
         )

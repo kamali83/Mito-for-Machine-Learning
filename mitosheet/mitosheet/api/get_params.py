@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from mitosheet.types import StepsManagerType
 
 
-def get_params(params: Dict[str, Any], steps_manager: StepsManagerType) -> str:
+def get_params(params: Dict[str, Any], steps_manager: StepsManagerType) -> Optional[Dict[str, Any]]:
     """
     Loops back over the steps, looking for a matching step. Specifically, it tries
     to find the most recent step with the given params passed.
@@ -17,6 +17,7 @@ def get_params(params: Dict[str, Any], steps_manager: StepsManagerType) -> str:
     step_type = params['step_type']
     step_id_to_match = params['step_id_to_match']
     execution_data_to_match = params['execution_data_to_match']
+    params_to_match = params['params_to_match'] if 'params_to_match' in params else None
 
     # Loop over the steps backwards, so that we get the most recent one
     found_params: Optional[Dict[str, Any]] = None
@@ -27,10 +28,18 @@ def get_params(params: Dict[str, Any], steps_manager: StepsManagerType) -> str:
         if step.step_id == step_id_to_match:
             found_params = step.params
         
+        if step.params is not None and params_to_match is not None and len(params_to_match) > 0:
+            all_matched = True
+            for key, value in params_to_match.items():
+                if step.params.get(key) != value:
+                    all_matched = False
+            if all_matched:
+                found_params = dict(**step.params)
+
         if step.execution_data is not None and len(execution_data_to_match) > 0:
             all_matched = True
             for key, value in execution_data_to_match.items():
-                if step.execution_data[key] != value:
+                if step.execution_data.get(key) != value:
                     all_matched = False
                 
             if all_matched:
@@ -40,7 +49,7 @@ def get_params(params: Dict[str, Any], steps_manager: StepsManagerType) -> str:
 
 
         if found_params is not None:
-            return json.dumps(found_params)
+            return found_params
     
-    # Return nothing, if there is no pivot that meets this criteria
-    return ''
+    # Return nothing, if there is no step that meets this criteria
+    return None

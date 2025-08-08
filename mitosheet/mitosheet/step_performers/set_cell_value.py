@@ -3,24 +3,22 @@
 
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
-from copy import deepcopy
-from time import perf_counter
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import numpy as np
+
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.code_chunks.step_performers.set_cell_value_code_chunk import \
     SetCellValueCodeChunk
-from mitosheet.errors import (make_cast_value_to_type_error,
-                              make_no_column_error)
-from mitosheet.public.v1.sheet_functions.types import get_function_to_convert_to_series
-from mitosheet.is_type_utils import (is_int_dtype, is_none_type,
-                                                   is_number_dtype,
-                                                   is_string_dtype)
+from mitosheet.errors import make_cast_value_to_type_error
+from mitosheet.is_type_utils import (is_none_type, is_number_dtype,
+                                     is_string_dtype)
+from mitosheet.public.v1.sheet_functions.types import \
+    get_function_to_convert_to_series
 from mitosheet.state import State
 from mitosheet.step_performers.step_performer import StepPerformer
-from mitosheet.step_performers.utils import get_param
-from mitosheet.types import ColumnID
+from mitosheet.step_performers.utils.utils import get_param
+from mitosheet.types import ColumnID, StepType
 
 
 class SetCellValueStepPerformer(StepPerformer):
@@ -41,7 +39,7 @@ class SetCellValueStepPerformer(StepPerformer):
         return 'set_cell_value'
 
     @classmethod
-    def saturate(cls, prev_state: State, params: Dict[str, Any]) -> Dict[str, Any]:
+    def saturate(cls, prev_state: State, params: Dict[str, Any], previous_steps: List[StepType]) -> Dict[str, Any]:
         # Mito doesn't allow empty cells, so if the new value is empty, change it to None.
         if params['new_value'] == '':
             params['new_value'] = None
@@ -69,34 +67,26 @@ class SetCellValueStepPerformer(StepPerformer):
         if old_value == new_value:
             return prev_state, None
 
-        post_state = prev_state.copy(deep_sheet_indexes=[sheet_index])
-
-        column_header = post_state.column_ids.get_column_header_by_id(sheet_index, column_id)
+        column_header = prev_state.column_ids.get_column_header_by_id(sheet_index, column_id)
 
         # Update the value of the cell, we handle it differently depending on the type of the column
-        column_dtype = str(post_state.dfs[sheet_index][column_header].dtype)
+        column_dtype = str(prev_state.dfs[sheet_index][column_header].dtype)
         type_corrected_new_value = cast_value_to_type(new_value, column_dtype)
 
-        # If the series is an int, but the new value is a float, convert the series to floats before adding the new value
-        column_dtype = str(post_state.dfs[sheet_index][column_header].dtype)
-        if new_value is not None and '.' in new_value and is_int_dtype(column_dtype):
-            post_state.dfs[sheet_index][column_header] = post_state.dfs[sheet_index][column_header].astype('float')
-        
-        # Actually update the cell's value
-        pandas_start_time = perf_counter()
-        post_state.dfs[sheet_index].at[row_index, column_header] = type_corrected_new_value
-        pandas_processing_time = perf_counter() - pandas_start_time
-
-        return post_state, {
+        execution_data = {
             'type_corrected_new_value': type_corrected_new_value,
-            'pandas_processing_time': pandas_processing_time
         }
+
+        return cls.execute_through_transpile(
+            prev_state, 
+            params, 
+            execution_data,
+        )
 
     @classmethod
     def transpile(
         cls,
         prev_state: State,
-        post_state: State,
         params: Dict[str, Any],
         execution_data: Optional[Dict[str, Any]],
     ) -> List[CodeChunk]:
@@ -104,7 +94,6 @@ class SetCellValueStepPerformer(StepPerformer):
         return [
             SetCellValueCodeChunk(
                 prev_state, 
-                post_state, 
                 get_param(params, 'sheet_index'), 
                 get_param(params, 'column_id'), 
                 get_param(params, 'row_index'), 
@@ -130,7 +119,7 @@ def cast_value_to_type(value: Union[str, None], column_dtype: str) -> Optional[A
 
     try:
         conversion_function = get_function_to_convert_to_series(column_dtype)
-        casted_value_series = conversion_function(value, on_uncastable_arg_element=np.NaN)
+        casted_value_series = conversion_function(value, on_uncastable_arg_element=np.nan)
 
         type_corrected_new_value = casted_value_series.iat[0]
 

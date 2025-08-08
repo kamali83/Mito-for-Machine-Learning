@@ -16,13 +16,13 @@ from mitosheet.is_type_utils import ( is_bool_dtype,
                                                     is_int_dtype,
                                                     is_string_dtype,
                                                     is_timedelta_dtype)
-from mitosheet.transpiler.transpile_utils import column_header_to_transpiled_code, param_dict_to_code
+from mitosheet.transpiler.transpile_utils import get_column_header_as_transpiled_code, get_param_dict_as_code
 
 
 def get_conversion_code(state: State, sheet_index: int, column_id: ColumnID, old_dtype: str, new_dtype: str, to_datetime_params_map: Optional[Dict[ColumnID, Dict[str, Any]]], public_interface_version: int) -> Optional[str]:
     
     column_header = state.column_ids.get_column_header_by_id(sheet_index, column_id)
-    transpiled_column_header = column_header_to_transpiled_code(column_header)
+    transpiled_column_header = get_column_header_as_transpiled_code(column_header)
     df_name = state.df_names[sheet_index]
 
     if is_bool_dtype(old_dtype):
@@ -87,7 +87,7 @@ def get_conversion_code(state: State, sheet_index: int, column_id: ColumnID, old
             else:
                 to_datetime_params = {}
 
-            datetime_params_string = param_dict_to_code(to_datetime_params, as_single_line=True)
+            datetime_params_string = get_param_dict_as_code(to_datetime_params, as_single_line=True)
 
             return f'{df_name}[{transpiled_column_header}] = pd.to_datetime({df_name}[{transpiled_column_header}], {datetime_params_string}, errors=\'coerce\')'
         elif is_timedelta_dtype(new_dtype):
@@ -134,8 +134,8 @@ def get_conversion_code(state: State, sheet_index: int, column_id: ColumnID, old
 
 class ChangeColumnDtypeCodeChunk(CodeChunk):
 
-    def __init__(self, prev_state: State, post_state: State, sheet_index: int, column_ids: List[ColumnID], old_dtypes: Dict[ColumnID, str], new_dtype: str, changed_column_ids: List[ColumnID], to_datetime_params_map: Optional[Dict[ColumnID, Dict[str, Any]]], public_interface_version: int):
-        super().__init__(prev_state, post_state)
+    def __init__(self, prev_state: State, sheet_index: int, column_ids: List[ColumnID], old_dtypes: Dict[ColumnID, str], new_dtype: str, changed_column_ids: List[ColumnID], to_datetime_params_map: Optional[Dict[ColumnID, Dict[str, Any]]], public_interface_version: int):
+        super().__init__(prev_state)
         self.sheet_index = sheet_index
         self.column_ids = column_ids
         self.old_dtypes = old_dtypes
@@ -144,14 +144,14 @@ class ChangeColumnDtypeCodeChunk(CodeChunk):
         self.to_datetime_params_map = to_datetime_params_map
         self.public_interface_version = public_interface_version
 
-        self.df_name = self.post_state.df_names[self.sheet_index]
+        self.df_name = self.prev_state.df_names[self.sheet_index]
+        self.column_headers = self.prev_state.column_ids.get_column_headers_by_ids(self.sheet_index, self.changed_column_ids)
 
     def get_display_name(self) -> str:
         return 'Changed dtype'
     
     def get_description_comment(self) -> str:
-        column_headers = self.post_state.column_ids.get_column_headers_by_ids(self.sheet_index, self.changed_column_ids)
-        return f'Changed {", ".join([str(ch) for ch in column_headers])} to dtype {self.new_dtype}'
+        return f'Changed {", ".join([str(ch) for ch in self.column_headers])} to dtype {self.new_dtype}'
 
     def get_code(self) -> Tuple[List[str], List[str]]:
 
@@ -164,7 +164,7 @@ class ChangeColumnDtypeCodeChunk(CodeChunk):
         for column_id in self.column_ids:
             old_dtype = self.old_dtypes[column_id]
 
-            conversion_code = get_conversion_code(self.post_state, self.sheet_index, column_id, old_dtype, self.new_dtype, self.to_datetime_params_map, self.public_interface_version)
+            conversion_code = get_conversion_code(self.prev_state, self.sheet_index, column_id, old_dtype, self.new_dtype, self.to_datetime_params_map, self.public_interface_version)
             if conversion_code is not None:
                 code.append(conversion_code)
         
