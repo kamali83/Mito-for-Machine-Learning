@@ -5,13 +5,13 @@
 # Distributed under the terms of the GPL License.
 from collections import OrderedDict
 from copy import deepcopy
-from typing import Any, Collection, List, Dict, Optional
+from typing import Any, Callable, Collection, List, Dict, Optional, Set, Union
 import pandas as pd
 
 from mitosheet.column_headers import ColumnIDMap
-from mitosheet.types import FrontendFormulaAndLocation
+from mitosheet.types import FrontendFormulaAndLocation, OverwriteSheetIndexParams
 from mitosheet.types import ColumnHeader, ColumnID, DataframeFormat
-from mitosheet.utils import get_first_unused_dataframe_name
+from mitosheet.utils import  get_first_unused_dataframe_name
 
 # Constants for where the dataframe in the state came from
 DATAFRAME_SOURCE_PASSED = "passed"  # passed in mitosheet.sheet
@@ -59,17 +59,23 @@ class State:
     def __init__(
         self,
         dfs: Collection[pd.DataFrame],
+        public_interface_version: int,
         df_names: Optional[List[str]]=None,
         df_sources: Optional[List[str]]=None,
         column_ids: Optional[ColumnIDMap]=None,
         column_formulas: Optional[List[Dict[ColumnID, List[FrontendFormulaAndLocation]]]]=None,
         column_filters: Optional[List[Dict[ColumnID, Any]]]=None,
         df_formats: Optional[List[DataframeFormat]]=None,
-        graph_data_dict: "Optional[OrderedDict[str, Dict[str, Any]]]"=None,
+        graph_data_array: Optional[List[Dict[str, Any]]]=None,
+        user_defined_functions: Optional[List[Callable]]=None,
+        user_defined_importers: Optional[List[Callable]]=None,
+        user_defined_editors: Optional[List[Callable]]=None,
     ):
 
         # The dataframes that are in the state
         self.dfs = list(dfs)
+
+        self.public_interface_version = public_interface_version
 
         # The df_names are composed of two parts:
         # 1. The names of the variables passed into the mitosheet.sheet call (which don't change over time).
@@ -132,9 +138,13 @@ class State:
 
         # We put this in an ordered dict so we can easily figure out the last graph that was edited at each step. 
         # This is helpful for undoing, for example. 
-        self.graph_data_dict: OrderedDict[str, Dict[str, Any]] = graph_data_dict if graph_data_dict is not None else OrderedDict()
+        self.graph_data_array: List[Dict[str, Any]] = graph_data_array if graph_data_array is not None else []
 
-    def copy(self, deep_sheet_indexes: Optional[List[int]]=None) -> "State":
+        self.user_defined_functions = user_defined_functions if user_defined_functions is not None else []
+        self.user_defined_importers = user_defined_importers if user_defined_importers is not None else []
+        self.user_defined_editors = user_defined_editors if user_defined_editors is not None else []
+
+    def copy(self, deep_sheet_indexes: Optional[Union[List[int], Set[int], None]]=None) -> "State":
         """
         Returns a copy of the state, while only making deep copies of
         those dataframes in the deep_sheet_indexes. Ideally, we'd copy
@@ -145,23 +155,27 @@ class State:
         
         return State(
             [df.copy(deep=index in deep_sheet_indexes) for index, df in enumerate(self.dfs)],
+            self.public_interface_version,
             df_names=deepcopy(self.df_names),
             df_sources=deepcopy(self.df_sources),
             column_ids=deepcopy(self.column_ids),
             column_formulas=deepcopy(self.column_formulas),
             column_filters=deepcopy(self.column_filters),
             df_formats=deepcopy(self.df_formats),
-            graph_data_dict=deepcopy(self.graph_data_dict)
+            graph_data_array=deepcopy(self.graph_data_array),
+            user_defined_functions=deepcopy(self.user_defined_functions),
+            user_defined_importers=deepcopy(self.user_defined_importers),
+            user_defined_editors=deepcopy(self.user_defined_editors),
         )
 
     def add_df_to_state(
         self,
         new_df: pd.DataFrame,
         df_source: str,
-        sheet_index: Optional[int]=None,
         df_name: Optional[str]=None,
         df_format: Optional[DataframeFormat]=None,
         use_deprecated_id_algorithm: bool=False, 
+        overwrite: Optional[OverwriteSheetIndexParams]=None,
     ) -> int:
         """
         Helper function for adding a new dataframe to this state,
@@ -171,7 +185,7 @@ class State:
         that is currently at the index. Otherwise, if sheet_index is
         not defined, then will append the df to the end of the state
         """
-        if sheet_index is None:
+        if overwrite is None:
             # Update dfs by appending new df
             self.dfs.append(new_df)
             # Also update the dataframe name
@@ -194,6 +208,7 @@ class State:
             self.column_formulas.append(
                 {column_id: [] for column_id in column_ids}
             )
+
             self.column_filters.append(
                 {
                     column_id: {"operator": "And", "filters": []}
@@ -209,6 +224,8 @@ class State:
             # Return the index of this sheet
             return len(self.dfs) - 1
         else:
+            sheet_index = overwrite['sheet_index_to_overwrite']
+            attempt_to_save_filter_metadata = overwrite['attempt_to_save_filter_metadata']
 
             # Update dfs by switching which df is at this index specifically
             self.dfs[sheet_index] = new_df
@@ -231,10 +248,23 @@ class State:
             self.column_formulas[sheet_index] = {
                 column_id: [] for column_id in column_ids
             }
-            self.column_filters[sheet_index] = {
-                column_id: {"operator": "And", "filters": []}
-                for column_id in column_ids
-            }
+
+            if not attempt_to_save_filter_metadata:
+                self.column_filters[sheet_index] = {
+                    column_id: {"operator": "And", "filters": []}
+                    for column_id in column_ids
+                }
+            else:
+                # Save the filter metadata for any column id that still exists
+                old_column_filters = self.column_filters[sheet_index]
+                self.column_filters[sheet_index] = {
+                    column_id: (
+                        {"operator": "And", "filters": []} if column_id not in old_column_filters else
+                        old_column_filters[column_id])
+                    for column_id in column_ids
+                    
+                }
+
             self.df_formats[sheet_index] = (
                 get_default_dataframe_format()
                 if df_format is None
@@ -244,16 +274,21 @@ class State:
             # Return the index of this sheet
             return sheet_index
 
-    def add_columns_to_state(self, sheet_index: int, column_headers: List[ColumnHeader]) -> None:
+    def add_columns_to_state(self, sheet_index: int, column_headers: List[ColumnHeader], column_headers_to_column_ids: Optional[Dict[ColumnHeader, ColumnID]]=None) -> List[ColumnID]:
         """
         Helper function for adding a new columns to this state, making sure that we 
         track the relevant metadata variables.
         """
         # Update column state variables
+        new_column_ids = []
         for column_header in column_headers:
-            column_id = self.column_ids.add_column_header(sheet_index, column_header)
+            column_id = column_headers_to_column_ids.get(column_header, None) if column_headers_to_column_ids else None
+            column_id = self.column_ids.add_column_header(sheet_index, column_header, column_id=column_id)
             self.column_formulas[sheet_index][column_id] = []
             self.column_filters[sheet_index][column_id] = {'operator': 'And', 'filters': []}
+            new_column_ids.append(column_id)
+        return new_column_ids
+
 
     def does_sheet_index_exist_within_state(self, sheet_index: int) -> bool:
         """

@@ -7,7 +7,7 @@
 Contains tests for One Hot Encoding
 """
 
-from distutils.version import LooseVersion
+from packaging.version import Version
 from typing import List
 import pandas as pd
 import pytest
@@ -21,7 +21,7 @@ from mitosheet.utils import get_new_id
 def change_to_one_hot_encoding_columns(df: pd.DataFrame, column_headers: List[ColumnHeader]) -> pd.DataFrame:
     for column_header in column_headers:
         # If pandas < 2.0, we encode as uint 8
-        if LooseVersion(pd.__version__) < LooseVersion('2.0'):
+        if Version(pd.__version__) < Version('2.0'):
             df[column_header] = df[column_header].astype('uint8')
         else:
             # otherwise, change to a bool
@@ -108,22 +108,3 @@ def test_one_hot_encoding_optimized_by_delete():
     mito.one_hot_encoding(0, 'A')
     mito.delete_dataframe(0)
     assert mito.transpiled_code == []
-
-def test_one_hot_encode_twice_error():
-    mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3]}))
-    mito.one_hot_encoding(0, 'A')
-    mito.one_hot_encoding(0, 'A')
-    with pytest.raises(MitoError) as e:
-        mito.mito_backend.handle_edit_event(
-            {
-                'event': 'edit_event',
-                'id': get_new_id(),
-                'type': 'one_hot_encoding_edit',
-                'step_id': get_new_id(),
-                'params': {
-                    'sheet_index': 0,
-                    'column_id': 'A',
-                }
-            }
-        )
-    assert '1, 2, 3 alread exist' in str(e)

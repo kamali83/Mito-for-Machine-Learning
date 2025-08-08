@@ -28,7 +28,7 @@ class CheckArgsTypePreprocessStepPerformer(PreprocessStepPerformer):
         return 'check_args_type'
 
     @classmethod
-    def execute(cls, args: Collection[Any]) -> Tuple[List[Any], Optional[Dict[str, Any]]]:
+    def execute(cls, args: Collection[Any]) -> Tuple[List[Any], Optional[List[str]], Optional[Dict[str, Any]]]:
         # We first validate all the parameters as either dataframes or strings
         # but we also allow users to pass None values, which we just ignore (this
         # makes variable number of inputs to the sheet possible).
@@ -37,7 +37,12 @@ class CheckArgsTypePreprocessStepPerformer(PreprocessStepPerformer):
         # be careful to place them at the end of the arguments (so df names)
         # read properly and match up with the correct variables
         for arg in args:
-            if not isinstance(arg, pd.DataFrame) and not isinstance(arg, str) and not arg is None:
+            if not isinstance(arg, pd.DataFrame) \
+                and not isinstance(arg, pd.Series) \
+                and not isinstance(arg, str) \
+                and not isinstance(arg, dict) \
+                and not isinstance(arg, list) \
+                and not arg is None:
                 error_message = f'Invalid argument passed to sheet: {arg}. Please pass all dataframes or paths to CSV files.'
                 log('mitosheet_sheet_call_failed', {'error': error_message}, failed=True)
                 raise ValueError(error_message)
@@ -49,8 +54,8 @@ class CheckArgsTypePreprocessStepPerformer(PreprocessStepPerformer):
                     raise make_duplicated_column_headers_error(duplicated_headers)
         
         # We do filter out all the None arguments
-        return [arg for arg in args if arg is not None], None
+        return [arg for arg in args if arg is not None], None, None
 
     @classmethod
-    def transpile(cls, steps_manager: StepsManagerType, execution_data: Optional[Dict[str, Any]]) -> List[str]:
-        return []
+    def transpile(cls, steps_manager: StepsManagerType, execution_data: Optional[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+        return [], []

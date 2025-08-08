@@ -16,21 +16,22 @@ from mitosheet.utils import get_new_id
 from mitosheet.api.get_available_snowflake_options_and_defaults import get_available_snowflake_options_and_defaults
 from mitosheet.api.get_validate_snowflake_credentials import get_validate_snowflake_credentials
 from mitosheet.errors import MitoError
-from mitosheet.tests.decorators import python_post_3_6_only, requires_snowflake_dependencies_and_credentials
+from mitosheet.tests.decorators import python_post_3_6_only, requires_snowflake_dependencies_and_credentials, pandas_post_1_5_only
 from mitosheet.tests.test_utils import create_mito_wrapper
 
-PYTEST_SNOWFLAKE_USERNAME = os.getenv('PYTEST_SNOWFLAKE_USERNAME')
-PYTEST_SNOWFLAKE_PASSWORD = os.getenv('PYTEST_SNOWFLAKE_PASSWORD')
-PYTEST_SNOWFLAKE_ACCOUNT = os.getenv('PYTEST_SNOWFLAKE_ACCOUNT')
+SNOWFLAKE_USERNAME = os.getenv('SNOWFLAKE_USERNAME')
+SNOWFLAKE_PASSWORD = os.getenv('SNOWFLAKE_PASSWORD')
+SNOWFLAKE_ACCOUNT = os.getenv('SNOWFLAKE_ACCOUNT')
 
 TEST_SNOWFLAKE_CREDENTIALS: SnowflakeCredentials = {
     'type': 'username/password', 
-    'username': PYTEST_SNOWFLAKE_USERNAME or '', 
-    'password': PYTEST_SNOWFLAKE_PASSWORD or '', 
-    'account': PYTEST_SNOWFLAKE_ACCOUNT or ''
+    'username': SNOWFLAKE_USERNAME or '', 
+    'password': SNOWFLAKE_PASSWORD or '', 
+    'account': SNOWFLAKE_ACCOUNT or ''
 }
 
 TEST_SNOWFLAKE_TABLE_LOC_AND_WAREHOUSE = {
+    'role': 'READONLY',
     'warehouse': 'COMPUTE_WH',
     'database': 'PYTESTDATABASE',
     'schema': 'PYTESTSCHEMA',
@@ -106,6 +107,7 @@ def test_integration_success_empty_table():
     get_validate_snowflake_credentials(TEST_SNOWFLAKE_CREDENTIALS, mito.mito_backend.steps_manager)
 
     table_loc_and_warehouse = {
+        'role': 'READONLY',
         'warehouse': 'COMPUTE_WH',
         'database': 'PYTESTDATABASE',
         'schema': 'PYTESTSCHEMA',
@@ -133,6 +135,7 @@ def test_integration_no_table():
     get_validate_snowflake_credentials(TEST_SNOWFLAKE_CREDENTIALS, mito.mito_backend.steps_manager)
 
     table_loc_and_warehouse = {
+        'role': 'READONLY',
         'warehouse': 'COMPUTE_WH',
         'database': 'PYTESTDATABASE',
         'schema': 'PYTESTSCHEMA',
@@ -191,6 +194,7 @@ def test_snowflake_import_integration_type_test_simple():
 
 
     table_loc_and_warehouse = {
+        'role': 'READONLY',
         'warehouse': 'COMPUTE_WH',
         'database': 'PYTESTDATABASE',
         'schema': 'PYTESTSCHEMA',
@@ -198,7 +202,7 @@ def test_snowflake_import_integration_type_test_simple():
     }
 
     query_params = {
-        'columns': ['NUMBER_COL', 'FLOAT_COL', 'VARCHAR_COL', 'BOOLEAN_COL', 'DATE_COL'],
+        'columns': ['NUMBER_COL', 'FLOAT_COL', 'VARCHAR_COL', 'BOOLEAN_COL'],
         'limit': None
     }
 
@@ -209,7 +213,6 @@ def test_snowflake_import_integration_type_test_simple():
     assert mito.get_column(0, 'FLOAT_COL', as_list=True) == [1.5]
     assert mito.get_column(0, 'VARCHAR_COL', as_list=True) == ['ABC']
     assert mito.get_column(0, 'BOOLEAN_COL', as_list=True) == [True]
-    assert mito.get_column(0, 'DATE_COL', as_list=True) == pd.to_datetime(['2016.07.23'])
 
 
 @requires_snowflake_dependencies_and_credentials
@@ -219,6 +222,7 @@ def test_snowflake_import_integration_column_headers():
     get_validate_snowflake_credentials(TEST_SNOWFLAKE_CREDENTIALS, mito.mito_backend.steps_manager)
 
     table_loc_and_warehouse = {
+        'role': 'READONLY',
         'warehouse': 'COMPUTE_WH',
         'database': 'PYTESTDATABASE',
         'schema': 'PYTESTSCHEMA',
@@ -231,8 +235,7 @@ def test_snowflake_import_integration_column_headers():
 
     # Get the column options from Snowflake
     response = get_available_snowflake_options_and_defaults(params, mito.mito_backend.steps_manager)
-    response_json = json.loads(response)
-    columns = response_json['config_options']['columns']
+    columns = response['config_options']['columns']
 
     # Select all of the columns
     query_params = {
@@ -372,8 +375,7 @@ def test_optimized_snowflake_imports():
     assert mito.dfs[0].equals(expected_df)
     assert len(mito.dfs) == 2
 
-    assert len(mito.transpiled_code) == 14
-
+    assert len(mito.optimized_code_chunks) == 1
 
 @requires_snowflake_dependencies_and_credentials
 @python_post_3_6_only

@@ -1,4 +1,5 @@
 #!/bin/bash -eu
+set -e
 
 echo "Setting up the mitosheet development env"
 echo "This might take a few moments..."
@@ -17,22 +18,15 @@ rm -rf venv/
 python3 -m venv venv
 source venv/bin/activate
 
-# Switch to the mitosheet package, which we develop on by default
-python switch.py mitosheet
-
 # Install Python dependencies
 pip install -e ".[test, deploy]"
 
-# Install the npm dependences
-npm install
+# Install the node modules, and build the JS 
+jlpm install
+jlpm run build
 
 # Setup JupyterLab development
 jupyter labextension develop . --overwrite
 
-# Setup Jupyter Notebook development
-jupyter nbextension uninstall mitosheet # NOTE: not sure why this first is needed. Somehow, it gets installed in the setup.py...
-jupyter nbextension install --py --symlink --sys-prefix mitosheet
-jupyter nbextension enable --py --sys-prefix mitosheet   
-
-# Finially, start watching the javascript
+# Finally, start watching the javascript
 jlpm run watch

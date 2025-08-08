@@ -4,25 +4,20 @@
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
 
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from mitosheet.step_performers.graph_steps.graph_utils import (
-    BAR,
-    BOX,
-    DENSITY_CONTOUR,
-    DENSITY_HEATMAP,
-    ECDF,
-    HISTOGRAM,
-    LINE,
-    SCATTER,
-    STRIP,
-    VIOLIN,
-    get_graph_title,
-)
-from mitosheet.transpiler.transpile_utils import param_dict_to_code
+
+from mitosheet.step_performers.graph_steps.graph_utils import (BAR, BOX,
+                                                               DENSITY_CONTOUR,
+                                                               DENSITY_HEATMAP,
+                                                               ECDF, HISTOGRAM,
+                                                               LINE, SCATTER,
+                                                               STRIP, VIOLIN,
+                                                               get_graph_title)
+from mitosheet.transpiler.transpile_utils import get_param_dict_as_code
 from mitosheet.types import ColumnHeader
 
 DO_NOT_CHANGE_PAPER_BGCOLOR_DEFAULT = '#FFFFFF'
@@ -196,8 +191,18 @@ def graph_creation(
         histnorm,
         histfunc,
         nbins,
-
     )
+
+    # If Streamlit is installed, then we need to reset the default plotly theme.
+    # Streamlit does some manipulation of the default plotly theme (https://github.com/streamlit/streamlit/blob/3d5dd61aef2bf649c5bfe42aad53cf1426beb094/lib/streamlit/elements/lib/streamlit_plotly_theme.py#L27)
+    # which allows them to generate graphs that look like the rest of the app and have
+    # the proper theme.
+    # It turns out, this manipulation is not just when running inside Streamlit, but also
+    # when importing Streamlit. So, we need to reset the default plotly theme to not display
+    # graphs that are just black
+    import plotly.io as pio
+    if pio.templates.default == 'streamlit':
+        pio.templates.default = 'plotly'
 
     if graph_type == BAR:
         return px.bar(df, **param_dict)
@@ -259,7 +264,7 @@ def graph_creation_code(
         histfunc,
         nbins,
     )
-    param_code = param_dict_to_code(param_dict, as_single_line=True)
+    param_code = get_param_dict_as_code(param_dict, as_single_line=True)
 
     if graph_type == BAR:
         return f"fig = px.bar({df_name}, {param_code})"
@@ -420,7 +425,7 @@ def graph_styling_code(
     Returns the code for styling the Plotly express graph
     """
     param_dict = get_graph_styling_param_dict(graph_type, column_headers, filtered, graph_styling_params) 
-    params_code = param_dict_to_code(param_dict)
+    params_code = get_param_dict_as_code(param_dict)
     return f"fig.update_layout({params_code})"
 
 

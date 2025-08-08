@@ -11,22 +11,13 @@ To generate a new sheet, simply run:
 import mitosheet
 mitosheet.sheet()
 
-If running mitosheet.sheet() just prints text that looks like `MitoWidget(...`, then you need to 
-install the JupyterLab extension manager by running:
+If running the mitosheet.sheet() call does not work, try restarting your JupyterLab instance, refreshing your browser, and trying again. 
 
-jupyter labextension install @jupyter-widgets/jupyterlab-manager@2;
-
-Run this command in the terminal where you installed Mito. It should take 5-10 minutes to complete.
-
-Then, restart your JupyterLab instance, and refresh your browser. Mito should now render.
-
-NOTE: if you have any issues with installation, please email jake@sagacollab.com
+If it still does not work, please email jake@sagacollab.com
 """
 
-import os
-import pandas as pd
-
 # Public interface we want users to rely on
+from mitosheet.dataframe_display_formatters import set_dataframe_display_formatters
 from mitosheet.mito_backend import sheet
 from mitosheet._version import __version__
 
@@ -49,6 +40,10 @@ from mitosheet.step_performers.bulk_old_rename.deprecated_utils import (
 # Make sure the user is initalized
 from mitosheet.user import initialize_user
 initialize_user()
+
+# Make the Mitosheet the default dataframe display
+set_dataframe_display_formatters()
+
 
 # This function is only necessary for mitosheet3, as it is used
 # in jlab3 to find the extension. It is not used in jlab2
@@ -74,9 +69,31 @@ def _jupyter_nbextension_paths():
     require: Path to importable AMD Javascript module inside the
         <jupyter path>/nbextensions/<dest> directory
     """
+
     return [{
         'section': 'notebook',
         'src': 'nbextension',
         'dest': 'mitosheet',
         'require': 'mitosheet/extension'
     }]
+
+"""
+Dash Integration below. 
+
+These are the files that are loaded by the Dash app. Notably, these need to be defined in the root __init__.py file,
+as Dash will look for them there. 
+
+The namespace stuff is a bit confusing, as well, but here's what's my current understanding is:
+1. These files are loaded by Dash, and they need to be loaded by the root __init__.py file
+2. The namespace in these files must be the package name, which is mitosheet
+3. The _namespace in the Dash spreadsheet component must be the same as the globalName in the esbuild for dash - this is how it knows to call the right function
+"""
+
+_js_dist = [
+    {'relative_package_path': 'mito_dash/v1/mitoBuild/component.js', 'namespace': 'mitosheet'}, 
+    {'relative_package_path': 'mito_dash/v1/mitoBuild/component.js.map', 'namespace': 'mitosheet', 'dynamic': True}
+]
+
+_css_dist = [
+    {'relative_package_path': 'mito_dash/v1/mitoBuild/component.css', 'namespace': 'mitosheet'}, 
+]

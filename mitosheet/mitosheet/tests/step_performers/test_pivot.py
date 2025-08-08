@@ -15,7 +15,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from mitosheet.saved_analyses import read_and_upgrade_analysis
-from mitosheet.step_performers.filter import (FC_BOOLEAN_IS_TRUE,
+from mitosheet.types import (FC_BOOLEAN_IS_TRUE,
                                               FC_DATETIME_EXACTLY,
                                               FC_NUMBER_EXACTLY,
                                               FC_NUMBER_GREATER,
@@ -34,7 +34,6 @@ from mitosheet.step_performers.sort import SORT_DIRECTION_ASCENDING
 from mitosheet.tests.decorators import pandas_post_1_only, pandas_pre_1_only
 from mitosheet.tests.test_utils import (create_mito_wrapper,
                                         get_dataframe_generation_code)
-from mitosheet.types import ColumnHeaderWithPivotTransform
 
 
 def test_simple_pivot():
@@ -111,8 +110,8 @@ def test_pivot_transpiles_pivot_mulitple_columns_and_rows():
     assert mito.dfs[1].equals(
         pd.DataFrame(data={
             'Height': [4, 5],
-            'Height sum Nate Jack': [np.NaN, 5],
-            'Height sum Nate Rush': [4, np.NaN]
+            'Height sum Nate Jack': [np.nan, 5],
+            'Height sum Nate Rush': [4, np.nan]
         })
     )
 
@@ -397,7 +396,7 @@ def test_pivot_with_filter_no_effect_on_source_data():
     assert mito.dfs[1].equals(pd.DataFrame({'Name': ['Nate'], 'Height sum': [5]}))
 
 
-def test_pivot_with_filter_reaplies ():
+def test_pivot_with_filter_reapplies():
     df1 = pd.DataFrame(data={'Name': ['ADR', 'Nate', 'Jake'], 'Height': [4, 5, 6]})
     mito = create_mito_wrapper(df1)
 
@@ -813,7 +812,7 @@ PIVOT_TRANSFORM_TESTS: List[Any] = [
     (
         pd.DataFrame(data={'date': pd.to_datetime(['1-1-2000', '1-2-2000', '2-1-2001', '2-2-2001']), 'date new': pd.to_datetime(['1-1-2004', '1-2-2005', '2-1-2006', '2-2-2007']), 'value': [1, 2, 3, 4]}),
         [{'column_header': 'date', 'transformation': PCT_DATE_YEAR}], [{'column_header': 'date new', 'transformation': PCT_DATE_YEAR}], {'value': ['sum']}, 
-        pd.DataFrame({'date (year)': [2000, 2001], 'value sum 2004': [1.0, np.NaN], 'value sum 2005': [2.0, np.NaN], 'value sum 2006': [np.NaN, 3.0], 'value sum 2007': [np.NaN, 4.0]})
+        pd.DataFrame({'date (year)': [2000, 2001], 'value sum 2004': [1.0, np.nan], 'value sum 2005': [2.0, np.nan], 'value sum 2006': [np.nan, 3.0], 'value sum 2007': [np.nan, 4.0]})
     ),
     # Multiple of different types of transforms in same section
     (
@@ -825,7 +824,7 @@ PIVOT_TRANSFORM_TESTS: List[Any] = [
     (
         pd.DataFrame(data={'date': pd.to_datetime(['1-1-2000', '1-2-2000', '2-1-2001', '2-2-2001']), 'date new': pd.to_datetime(['1-1-2004', '1-2-2005', '2-1-2006', '2-2-2007']), 'value': [1, 2, 3, 4]}),
         [{'column_header': 'date', 'transformation': PCT_DATE_YEAR}], [{'column_header': 'date new', 'transformation': PCT_DATE_MONTH}], {'value': ['sum']}, 
-        pd.DataFrame({'date (year)': [2000, 2001], 'value sum 1': [3.0, np.NaN], 'value sum 2': [np.NaN, 7.0]})
+        pd.DataFrame({'date (year)': [2000, 2001], 'value sum 1': [3.0, np.nan], 'value sum 2': [np.nan, 7.0]})
     ),
 ]
 @pytest.mark.parametrize("original_df, pivot_rows, pivot_columns, values, pivoted_df", PIVOT_TRANSFORM_TESTS)
@@ -934,3 +933,158 @@ def test_pivot_with_rename_works_then_edit_optimized_properly():
     mito.pivot_sheet(0, ['date'], [], {'value': ['sum']}, destination_sheet_index=1)
     assert len(mito.optimized_code_chunks) == 1
 
+
+def test_pivot_then_add_column_reapplies():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.set_formula('=10', 1, 'A', add_column=False)
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    print(mito.dfs[1])
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value sum': [6], 'A': [10]}))
+
+def test_pivot_then_add_column_reapplies_multiple_edits():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.pivot_sheet(0, ['date'], [], {'value': ['min']}, destination_sheet_index=1)
+    mito.add_column(1, 'A')
+    mito.set_formula('=10', 1, 'A', add_column=False)
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value max': [2], 'A': [10]}))
+
+def test_pivot_then_add_column_reapplies_after_multiple_edits():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.set_formula('=10', 1, 'A', add_column=False)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['min']}, destination_sheet_index=1)
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value max': [2], 'A': [10]}))
+
+def test_pivot_then_add_column_reapplies_after_multiple_edits_with_additional_edits():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.set_formula('=10', 1, 'A', add_column=False)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['min']}, destination_sheet_index=1)
+    mito.add_column(1, 'B')
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value max': [2], 'A': [10], 'B': [0]}))
+
+def test_pivot_then_rename_then_edit_replays():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.set_formula('=10', 1, 'A', add_column=False)
+    mito.rename_column(1, 'A', 'B')
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value sum': [6], 'B': [10]}))
+
+def test_pivot_then_edit_that_invalidates_steps_still_applies():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-1-2000', '1-1-2000'], 'value': [2, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.add_column(1, 'B')
+    mito.set_formula('=value sum + 10', 1, 'B', add_column=False)
+    mito.rename_column(1, 'B', 'C')
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    assert mito.dfs[1].equals(pd.DataFrame({'date': ['1-1-2000'], 'value max': [2], 'A': [0], 'B': [0]}))
+
+
+def test_pivot_then_all_edits_to_sheet():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-2-2000', '1-3-2000'], 'value': [1, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.add_column(1, 'A')
+    mito.set_formula('=value sum + 10', 1, 'A', add_column=False)
+    mito.sort(1, 'A', 'ascending')
+    mito.rename_column(1, 'A', 'B')
+    mito.filter(1, 'value sum', 'And', FC_NUMBER_EXACTLY, 2)
+    mito.change_column_dtype(1, ['B'], 'string')
+    mito.delete_row(1, [2])
+
+    assert mito.dfs[1].equals(
+        pd.DataFrame({
+            'date': ['1-2-2000'],
+            'value sum': [2],
+            'B': ['12']
+        }, index=[1])
+    )
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum', 'max']}, destination_sheet_index=1)
+    assert len(mito.optimized_code_chunks) == 1
+    print(mito.dfs[1])
+    assert mito.dfs[1].equals(
+        pd.DataFrame({
+            'date': ['1-2-2000'],
+            'value max': [2],
+            'value sum': [2],
+            'B': ['12'],
+        }, index=[1])
+    )
+
+def test_replay_edits_import_pandas_code_not_duplicated():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-2-2000', '1-3-2000'], 'value': [1, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.change_column_dtype(0, ['date'], 'datetime')
+    mito.change_column_dtype(1, ['date'], 'datetime')
+
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum', 'max']}, destination_sheet_index=1)
+    assert len([l for l in mito.transpiled_code if 'import pandas as pd' in l]) == 1
+
+
+def test_replay_edits_preserves_filter_metadata_where_possible():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-2-2000', '1-3-2000'], 'value': [1, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.filter(1, 'date', 'And', FC_STRING_CONTAINS, '1-1')
+    mito.filter(1, 'value sum', 'And', FC_NUMBER_GREATER, 2)    
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+
+    steps_manager = mito.mito_backend.steps_manager
+    final_step = steps_manager.steps_including_skipped[steps_manager.curr_step_idx]
+
+    assert len(final_step.column_filters[1]['date']['filters']) > 0
+    assert len(final_step.column_filters[1]['value max']['filters']) == 0
+
+    assert mito.dfs[1].equals(
+        pd.DataFrame({
+            'date': ['1-1-2000'],
+            'value max': [1]
+        })
+    )
+
+
+def test_replay_edits_allows_filter_editing():
+    df = pd.DataFrame(data={'date': ['1-1-2000', '1-2-2000', '1-3-2000'], 'value': [1, 2, 2]})
+    mito = create_mito_wrapper(df)
+    mito.pivot_sheet(0, ['date'], [], {'value': ['sum']})
+    mito.filter(1, 'date', 'And', FC_STRING_CONTAINS, '1-1')
+    mito.pivot_sheet(0, ['date'], [], {'value': ['max']}, destination_sheet_index=1)
+    mito.filter(1, 'date', 'And', FC_STRING_CONTAINS, '1-2-2000')
+
+    assert mito.dfs[1].equals(
+        pd.DataFrame({
+            'date': ['1-2-2000'],
+            'value max': [2]
+        }, index=[1])
+    )

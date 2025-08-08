@@ -7,7 +7,7 @@
 Contains tests for the TYPE function.
 """
 
-from distutils.version import LooseVersion
+from packaging.version import Version
 import pytest
 import pandas as pd
 import numpy as np
@@ -22,7 +22,7 @@ TYPE_TESTS = [
     ([1, 'test', 3.3], ['number', 'string', 'number']),
     ([1, 'test', 3.3], ['number', 'string', 'number']),
     ([datetime.datetime.now(), 1, 'test', 3.3], ['datetime', 'number', 'string', 'number']),
-    ([datetime.datetime.now(), 1, 'test', 3.3, np.NaN, True], ['datetime', 'number', 'string', 'number', 'NaN', 'bool']),
+    ([datetime.datetime.now(), 1, 'test', 3.3, np.nan, True], ['datetime', 'number', 'string', 'number', 'NaN', 'bool']),
 ]
 @pytest.mark.parametrize("input, type_series", TYPE_TESTS)
 def test_TYPE_works_on_inputs(input, type_series):
@@ -30,7 +30,7 @@ def test_TYPE_works_on_inputs(input, type_series):
     assert TYPE(series).tolist() == type_series
 
 def test_TYPE_works_on_the_sheet():
-    mito = create_mito_wrapper(pd.DataFrame(data={'A': [datetime.datetime.now(), 1, 'test', 3.3, np.NaN, True]}, dtype='object'))
+    mito = create_mito_wrapper(pd.DataFrame(data={'A': [datetime.datetime.now(), 1, 'test', 3.3, np.nan, True]}, dtype='object'))
     mito.set_formula(f'=TYPE(A)', 0, 'B', add_column=True)
     assert mito.get_column(0, 'B', as_list=False).equals(pd.Series(['datetime', 'number', 'string', 'number', 'NaN', 'bool']))
 
@@ -42,7 +42,7 @@ def test_TYPE_works_on_timedeltas():
 
     # Check if we're on pandas 2.0, and if so, use the mixed format
     # to parse the dates.
-    if LooseVersion(pd.__version__) < LooseVersion('2.0'):
+    if Version(pd.__version__) < Version('2.0'):
         format = None
     else:
         format = 'mixed'
@@ -54,5 +54,5 @@ def test_TYPE_works_on_timedeltas():
 
     mito.set_formula('=TYPE(dob - dob2)', 0, 'type_of_time_deltas', True)
 
-    assert mito.get_column(0, 'type_of_time_deltas', as_list=False).equals(pd.Series(['timedelta', 'timedelta', 'timedelta', 'datetime']))
+    assert mito.get_column(0, 'type_of_time_deltas', as_list=False).equals(pd.Series(['timedelta', 'timedelta', 'timedelta', 'NaN']))
     

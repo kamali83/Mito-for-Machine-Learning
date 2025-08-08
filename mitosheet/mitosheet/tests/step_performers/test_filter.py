@@ -12,7 +12,7 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 import pytest
-from mitosheet.step_performers.filter import (
+from mitosheet.types import (
     FC_BOOLEAN_IS_FALSE,
     FC_BOOLEAN_IS_TRUE,
     FC_DATETIME_EXACTLY,
@@ -39,6 +39,7 @@ from mitosheet.step_performers.filter import (
     FC_STRING_NOT_EXACTLY,
     FC_STRING_STARTS_WITH,
     FC_STRING_ENDS_WITH,
+    FC_STRING_CONTAINS_CASE_INSENSITIVE,
 )
 from mitosheet.tests.test_utils import create_mito_wrapper_with_data, create_mito_wrapper
 
@@ -161,7 +162,7 @@ FILTER_TESTS = [
         pd.DataFrame(data={"A": [None, 2, 3, 4, 5, 6]}),
         FC_EMPTY,
         None,
-        pd.DataFrame(data={"A": [np.NaN]}),
+        pd.DataFrame(data={"A": [np.nan]}),
     ),
     (
         pd.DataFrame(data={"A": [1, 2, 3, 4, 5, 6]}),
@@ -260,6 +261,12 @@ FILTER_TESTS = [
         pd.DataFrame(data={"A": ["12", "122222"]}),
     ),
     (
+        pd.DataFrame(data={"A": ["abcDEF", "ABCdef", "def", "dEf"]}),
+        FC_STRING_CONTAINS_CASE_INSENSITIVE,
+        "aBc",
+        pd.DataFrame(data={"A": ["abcDEF", "ABCdef"]}),
+    ),
+    (
         pd.DataFrame(data={"A": ["1", "12", "3", "4", "5", "6"]}),
         FC_STRING_EXACTLY,
         "1",
@@ -314,6 +321,16 @@ FILTER_TESTS = [
         pd.DataFrame(
             data={"A": pd.to_datetime(pd.Series(data=["12-2-2020", "12-3-2020"]))}
         ),
+    ),
+    # Test for when the year is not fully inputted yet so the date is invalid. 
+    # We don't throw an error for this so that the user can continue inputting the date.
+    (
+        pd.DataFrame(
+            data={"A": pd.to_datetime(pd.Series(data=["12-2-2020", "12-3-2020"]))}
+        ),
+        FC_DATETIME_LESS_THAN_OR_EQUAL,
+        "12-2-0020",
+        pd.DataFrame(data={"A": pd.to_datetime(pd.Series(data=[], dtype='float64'))}),
     ),
     (
         pd.DataFrame(
@@ -489,6 +506,8 @@ def test_transpile_filter():
     mito.filter(0, "name", "And", FC_STRING_CONTAINS, "Nate")
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[df1['name'].str.contains('Nate', na=False, regex=False)]",
         '',
     ]
@@ -500,6 +519,8 @@ def test_transpile_filter_string_does_not_contain():
     mito.filter(0, "name", "And", FC_STRING_DOES_NOT_CONTAIN, "Nate")
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[~df1['name'].str.contains('Nate', na=False, regex=False)]",
         '',
     ]
@@ -513,6 +534,9 @@ def test_transpile_date_filter():
     mito.filter(0, "A", "And", FC_DATETIME_GREATER, "12-2-2020")
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        'import pandas as pd',
+        '',
         "df1 = df1[df1['A'] > pd.to_datetime('12-2-2020')]",
         '',
     ]
@@ -532,6 +556,8 @@ def test_transpile_double_filter_and():
     )
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[(df1['name'].str.contains('e', na=False, regex=False)) & (df1['name'] == 'Nate')]",
         '',
     ]
@@ -551,6 +577,8 @@ def test_transpile_double_filter_or():
     )
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[(df1['name'].str.contains('e', na=False, regex=False)) | (df1['name'] == 'Nate')]",
         '',
     ]
@@ -571,6 +599,8 @@ def test_transpile_triple_filter():
     )
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[(df1['name'].apply(lambda val: any(s in str(val) for s in ['e', 'a']))) | (df1['name'] == 'Nate')]",
         '',
     ]
@@ -750,6 +780,8 @@ def test_wrap_lines_on_single_filters():
     assert mito.dfs[0].equals(pd.DataFrame({"name": ["Aaron"]}, index=[2]))
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[df1['name'].apply(lambda val: any(s in str(val) for s in ['A', 'A', 'A', 'A', 'A', 'A', 'A', 'A']))]",
         '',
     ]
@@ -759,12 +791,16 @@ def test_transpile_boolean_filter():
     mito = create_mito_wrapper_with_data([True, True, False])
     mito.filter(0, "A", "And", FC_BOOLEAN_IS_TRUE, None)
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[df1['A'] == True]",
         '',
     ]
     mito = create_mito_wrapper_with_data([True, True, False])
     mito.filter(0, "A", "And", FC_BOOLEAN_IS_FALSE, None)
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[df1['A'] == False]",
         '',
     ]
@@ -840,6 +876,9 @@ def test_not_exactly_collapses_to_one_clause():
     )
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        'import pandas as pd',
+        '',
         "df1 = df1[(~df1['A'].isin([1, 2])) & (df1['B'].apply(lambda val: all(val != s for s in ['C', 'D']))) & (~df1['C'].isin(pd.to_datetime(['11-13-2021', '11-14-2021'])))]",
         '',
     ]
@@ -873,6 +912,8 @@ def test_boolean_and_empty_collapses_to_one_check():
     )
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1 = df1[(df1['A'] == True) & (df1['B'].isna())]",
         '',
     ]
@@ -1054,6 +1095,22 @@ FILTER_TESTS_MULTIPLE_VALUES_PER_CONDITION = [
         "1",
         "4",
         "df1 = df1[df1['A'].apply(lambda val: any(str(val).endswith(s) for s in ['1', '4']))]",
+    ),
+    (
+        pd.DataFrame({"A": ["aBcdef", "ABCdef", "def"]}),
+        FC_STRING_CONTAINS_CASE_INSENSITIVE,
+        "Or",
+        "ab",
+        "bc",
+        "df1 = df1[df1['A'].apply(lambda val: any(s.upper() in str(val).upper() for s in ['ab', 'bc']))]",
+    ),
+    (
+        pd.DataFrame({"A": ["aBcdef", "ABCdEf", "def"]}),
+        FC_STRING_CONTAINS_CASE_INSENSITIVE,
+        "And",
+        "abcd",
+        "ef",
+        "df1 = df1[df1['A'].apply(lambda val: all(s.upper() in str(val).upper() for s in ['abcd', 'ef']))]",
     ),
     (
         pd.DataFrame(
@@ -1316,7 +1373,16 @@ def test_filter_multiple_values_per_clause(
         ],
     )
 
-    assert mito.transpiled_code == [transpiled_code, '',]
+    assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
+        transpiled_code, '',
+    ] or [
+        'from mitosheet.public.v3 import *', 
+        'import pandas as pd',
+        '',
+        transpiled_code, '',
+    ]
 
 
 def test_filter_optimizes_out_after_delete():

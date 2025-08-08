@@ -10,6 +10,11 @@
     flex-direction: column;
     justify-content: center;
     align-items: center;
+    position: relative;
+}
+
+.main_left_align {
+    align-items: flex-start;
 }
 
 .background_card {
@@ -40,6 +45,10 @@
     margin-top: 8rem;
 }
 
+.left_aligned_section {
+    justify-content: flex-start !important;
+}
+
 .link_with_p_tag_margins {
     margin-top: 3rem;
 }
@@ -53,6 +62,12 @@
 .link:hover {
     color: var(--color-light-purple);
 }
+
+
+.quote_symbol {
+    font-size: 40px;
+    line-height: 1;
+}
   
 @media only screen and (min-width: 50em) {
     .container {
@@ -63,6 +78,10 @@
         display: flex;
         justify-content: space-evenly;
         width: 90vw;
+    }
+
+    .subsection_justify_baseline {
+        align-items: center;
     }
 
     .subsection_column {

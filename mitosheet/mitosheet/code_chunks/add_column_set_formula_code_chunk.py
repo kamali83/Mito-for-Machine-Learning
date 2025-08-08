@@ -5,7 +5,7 @@
 # Distributed under the terms of the GPL License.
 
 from copy import copy
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.code_chunks.no_op_code_chunk import NoOpCodeChunk
@@ -14,14 +14,14 @@ from mitosheet.code_chunks.step_performers.column_steps.rename_columns_code_chun
 from mitosheet.parser import parse_formula
 from mitosheet.state import State
 from mitosheet.transpiler.transpile_utils import \
-    column_header_to_transpiled_code
+    get_column_header_as_transpiled_code
 from mitosheet.types import ColumnHeader, ColumnID, FormulaAppliedToType
 
 
 class AddColumnSetFormulaCodeChunk(CodeChunk):
 
-    def __init__(self, prev_state: State, post_state: State, sheet_index: int, column_id: ColumnID, formula_label: Union[str, bool, int, float], index_labels_formula_is_applied_to: FormulaAppliedToType, column_header: ColumnHeader, column_header_index: int, new_formula: str, public_interface_version: int):
-        super().__init__(prev_state, post_state)
+    def __init__(self, prev_state: State, sheet_index: int, column_id: ColumnID, formula_label: Union[str, bool, int, float], index_labels_formula_is_applied_to: FormulaAppliedToType, column_header: ColumnHeader, column_header_index: int, new_formula: str, public_interface_version: int):
+        super().__init__(prev_state)
         self.sheet_index = sheet_index
         self.column_id = column_id
         self.column_header = column_header
@@ -31,13 +31,13 @@ class AddColumnSetFormulaCodeChunk(CodeChunk):
         self.new_formula = new_formula
         self.public_interface_version = public_interface_version
 
-        self.df_name = self.post_state.df_names[self.sheet_index]
+        self.df_name = self.prev_state.df_names[self.sheet_index]
 
     def get_display_name(self) -> str:
         return 'Added column'
     
     def get_description_comment(self) -> str:
-        return f'Added column {column_header_to_transpiled_code(self.column_header)}'
+        return f'Added column {get_column_header_as_transpiled_code(self.column_header)}'
 
     def get_code(self) -> Tuple[List[str], List[str]]:
         python_code, _, _, _ = parse_formula(
@@ -45,13 +45,20 @@ class AddColumnSetFormulaCodeChunk(CodeChunk):
             self.column_header,
             self.formula_label,
             self.index_labels_formula_is_applied_to,
-            self.post_state.dfs[self.sheet_index],
-            df_name=self.post_state.df_names[self.sheet_index],
+            self.prev_state.dfs,
+            df_names=self.prev_state.df_names,
+            sheet_index=self.sheet_index,
             include_df_set=False,
         )
 
-        transpiled_column_header = column_header_to_transpiled_code(self.column_header)
+        transpiled_column_header = get_column_header_as_transpiled_code(self.column_header)
         column_header_index = self.column_header_index
+
+        if self.column_header_index == -1:
+            return [
+                f'{self.df_name}[{transpiled_column_header}] = {python_code}'
+            ], []
+
         return [
             f'{self.df_name}.insert({column_header_index}, {transpiled_column_header}, {python_code})'
         ], []
@@ -65,21 +72,18 @@ class AddColumnSetFormulaCodeChunk(CodeChunk):
             return None
         
         # Check to see if the column ids overlap
-        added_column_id = self.post_state.column_ids.get_column_id_by_header(self.sheet_index, self.column_header)
+        added_column_id = self.column_id
         deleted_column_ids = other_code_chunk.column_ids
 
         if added_column_id in deleted_column_ids and len(deleted_column_ids) == 1:
-            return NoOpCodeChunk(
-                self.prev_state, 
-                other_code_chunk.post_state, 
-            )
+            return NoOpCodeChunk(self.prev_state)
+        
         elif added_column_id in deleted_column_ids:
             new_deleted_column_ids = copy(deleted_column_ids)
             new_deleted_column_ids.remove(added_column_id)
 
             return DeleteColumnsCodeChunk(
                 self.prev_state,
-                other_code_chunk.post_state,
                 self.sheet_index,
                 new_deleted_column_ids
             )
@@ -96,7 +100,6 @@ class AddColumnSetFormulaCodeChunk(CodeChunk):
         if added_column_id in column_ids_to_new_column_headers and len(column_ids_to_new_column_headers) == 1:
             return AddColumnSetFormulaCodeChunk(
                 self.prev_state,
-                other_code_chunk.post_state,
                 self.sheet_index,
                 self.column_id,
                 self.formula_label,
@@ -104,7 +107,7 @@ class AddColumnSetFormulaCodeChunk(CodeChunk):
                 column_ids_to_new_column_headers[added_column_id],
                 self.column_header_index,
                 self.new_formula,
-                self.public_interface_version
+                self.public_interface_version,
             )
 
         return None

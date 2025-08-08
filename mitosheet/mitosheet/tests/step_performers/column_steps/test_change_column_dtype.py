@@ -12,6 +12,7 @@ accepts inputs flexibly, even if it does not send them from frontend.
 Kinda inspired by this: https://en.wikipedia.org/wiki/Robustness_principle
 """
 from typing import Optional
+import numpy as np
 
 import pandas as pd
 import pytest
@@ -46,6 +47,8 @@ def test_bool_to_other_types(new_dtype, result, code):
     assert mito.get_column(0, 'A', as_list=True) == result
     if code is not None:
         assert mito.transpiled_code == [
+                'from mitosheet.public.v3 import *', 
+                '',
                 code,
                 '',
         ]
@@ -114,11 +117,13 @@ STRING_TESTS = [
     ('datetime64[ns]', [pd.to_datetime('A', errors='coerce') for x in [None, None, None]], 'df1[\'A\'] = pd.to_datetime(df1[\'A\'], format=\'%m-%d-%Y\', errors=\'coerce\')'), 
     ('timedelta', [pd.to_timedelta('A', errors='coerce') for x in [None, None, None]], 'df1[\'A\'] = pd.to_timedelta(df1[\'A\'], errors=\'coerce\')'), 
 ]
-@pytest.mark.parametrize("new_dtype, result, code", STRING_TESTS)
-def test_string_to_other_types(new_dtype, result, code):
+@pytest.mark.parametrize("new_dtype, expected, code", STRING_TESTS)
+def test_string_to_other_types(new_dtype, expected, code):
     mito = create_mito_wrapper_with_data(STRING_ARRAY)
     mito.change_column_dtype(0, ['A'], new_dtype)
-    assert mito.get_column(0, 'A', as_list=True) == result
+
+    assert mito.get_column(0, 'A', as_list=True) == expected
+
     if code is not None:            
         assert len(mito.transpiled_code) > 0
     else:
@@ -143,8 +148,6 @@ COMPLEX_DATE_STRINGS = [
     
     # YYYY-MM-DD (seen from users, specifically MB)
     (['2020-12-20', '2020-12-1'], [ts(y=2020, m=12, d=20), ts(y=2020, m=12, d=1)], 'df1[\'A\'] = pd.to_datetime(df1[\'A\'], infer_datetime_format=True, errors=\'coerce\')'),
-    # A more complex YYYY-MM-DD, also from MB
-    (['2016-01-31T19:29:50.000+0000', '2016-01-31T19:29:50.000+0000'], [pd.Timestamp(year=2016, month=1, day=31, hour=19, minute=29, second=50, tz='UTC'), pd.Timestamp(year=2016, month=1, day=31, hour=19, minute=29, second=50, tz='UTC')], 'df1[\'A\'] = pd.to_datetime(df1[\'A\'], infer_datetime_format=True, errors=\'coerce\')'),
     # M/DD/YYY
     (['4/14/2015', '4/15/2015'], [ts(y=2015, m=4, d=14), ts(y=2015, m=4, d=15)], 'df1[\'A\'] = pd.to_datetime(df1[\'A\'], infer_datetime_format=True, errors=\'coerce\')'),
 ]
@@ -157,6 +160,14 @@ def test_complex_date_strings(strings, result, code):
         assert len(mito.transpiled_code) > 0
     else:
         assert len(mito.transpiled_code) == 0
+
+@pandas_post_1_only
+def test_complex_date_strings_pandas_post_one():
+    # A more complex YYYY-MM-DD, also from MB
+    mito = create_mito_wrapper_with_data(['2016-01-31T19:29:50.000+0000', '2016-01-31T19:29:50.000+0000'])
+    mito.change_column_dtype(0, ['A'], 'datetime')
+    assert mito.get_column(0, 'A', as_list=True) == [pd.Timestamp(year=2016, month=1, day=31, hour=19, minute=29, second=50, tz='UTC'), pd.Timestamp(year=2016, month=1, day=31, hour=19, minute=29, second=50, tz='UTC')]
+    assert len(mito.transpiled_code) > 0
 
 
 DATETIME_TESTS = [
@@ -342,3 +353,47 @@ def test_change_multiple_dtype_fails_is_atomic():
     mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3], 'B': pd.to_datetime(['12-22-1997', '12-22-1997', '12-22-1997'])}))
     mito.change_column_dtype(0, ['A', 'B'], 'timedelta')
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1, 2, 3], 'B': pd.to_datetime(['12-22-1997', '12-22-1997', '12-22-1997'])}))
+
+def test_change_dtype_to_datetime_mixed_string_type():
+    # https://github.com/mito-ds/mito/issues/1006
+    df = pd.DataFrame({'Date': [pd.to_datetime('1648784800000', unit='ms'), pd.to_datetime('1648784800000', unit='ms'), 'Q1 2023']})
+    mito = create_mito_wrapper(df)
+
+    mito.change_column_dtype(0, ['Date'], 'datetime')
+
+    assert mito.dfs[0].equals(
+        pd.DataFrame({
+            'Date': [
+                pd.to_datetime('1648784800000', unit='ms'),
+                pd.to_datetime('1648784800000', unit='ms'),
+                pd.NaT
+            ]
+        })
+    )
+
+def test_change_dtype_to_datetime_finds_first_string():
+    df = pd.DataFrame({'Date': [pd.to_datetime('1648784800000', unit='ms'), pd.to_datetime('1648784800000', unit='ms'), '12/22/2023']})
+    mito = create_mito_wrapper(df)
+
+    mito.change_column_dtype(0, ['Date'], 'datetime')
+
+    print(mito.dfs[0])
+
+    assert mito.dfs[0].equals(
+        pd.DataFrame({
+            'Date': [
+                pd.to_datetime('1648784800000', unit='ms'),
+                pd.to_datetime('1648784800000', unit='ms'),
+                pd.to_datetime('12/22/2023')
+            ]
+        })
+    )
+
+def test_change_dtype_to_datetime_with_datetime_objects_in_string_series():
+    df = pd.DataFrame({'A': [pd.to_datetime('2020-01-01'), pd.to_datetime('2020-01-02'), pd.to_datetime('2020-01-03')]}, dtype=object)
+    mito = create_mito_wrapper(df)
+
+    mito.change_column_dtype(0, ['A'], 'datetime')
+
+    expected_df = pd.DataFrame({'A': [pd.to_datetime('2020-01-01'), pd.to_datetime('2020-01-02'), pd.to_datetime('2020-01-03')]})
+    assert mito.dfs[0].equals(expected_df)

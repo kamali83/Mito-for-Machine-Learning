@@ -1,7 +1,7 @@
 import type { NextPage } from 'next'
 import Head from 'next/head'
 import Image from 'next/image'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import titleStyles from '../styles/Title.module.css'
 import pageStyles from '../styles/Page.module.css'
 import plansStyles from '../styles/Plans.module.css'
@@ -9,22 +9,24 @@ import iconAndTextCardStyles from '../styles/IconAndTextCard.module.css'
 
 import Header, { MITO_INSTALLATION_DOCS_LINK } from '../components/Header/Header';
 import Footer from '../components/Footer/Footer';
-import PlanBullet from '../components/PlanBullet/PlanBullet';
-import TranslucentButton from '../components/TranslucentButton/TranslucentButton';
-import DropdownItem from '../components/DropdownItem/DropdownItem';
+import PlanBullet from '../components/PlansFeatureGroup/PlanBullet';
+import TranslucentButton from '../components/Buttons/TranslucentButton/TranslucentButton';
+import DropdownItem from '../components/Dropdown/DropdownItem';
 import Dropdown from '../components/Dropdown/Dropdown';
 import FAQCard from '../components/FAQCard/FAQCard'
-import DownloadCTACard from '../components/CTACards/DownloadCTACard'
-import TextButton from '../components/TextButton/TextButton'
-import FeatureSection from '../components/FeatureSection/FeatureSection'
-import GithubButton from '../components/GithubButton/GithubButton'
+import TextButton from '../components/Buttons/TextButton/TextButton';
+import PlansFeatureGroup from '../components/PlansFeatureGroup/PlansFeatureGroup'
 import FlagIcon from '../public/icon-squares/FlagIcon.svg'
+import ContactCTACard from '../components/CTACards/ContactCTACard'
+import { PLAUSIBLE_BOOK_A_DEMO_CTA_PRESSED_PLANS_PAGE, PLAUSIBLE_INSTALL_DOCS_CTA_LOCATION_PLANS_OS } from '../utils/plausible'
+import { CALENDLY_LINK } from '../components/CTAButtons/CTAButtons'
+import GithubButton from '../components/Buttons/GithubButton/GithubButton'
 
 
 /* 
   Labels used to scroll to specific location of the page
 */
-const PRO_PLAN_ID = "pro-plan"
+export const PRO_PLAN_ID = "pro-plan"
 const PRIVATE_TELEMTRY_FAQ_ID = 'private-telemetry-faq'
 
 export type PlanType = 'Open Source' | 'Pro' | 'Enterprise';
@@ -35,7 +37,7 @@ export interface Feature {
 
 const INTEGRATION_FEATURES: Feature[] = [
   {
-    feature: 'Jupyter Notebooks',
+    feature: 'Mito in Jupyter',
     planSupport: {
       'Open Source': true,
       'Pro': true,
@@ -43,7 +45,7 @@ const INTEGRATION_FEATURES: Feature[] = [
     }
   },
   {
-    feature: 'CSV, XLSX Import',
+    feature: 'Mito in Streamlit',
     planSupport: {
       'Open Source': true,
       'Pro': true,
@@ -51,7 +53,15 @@ const INTEGRATION_FEATURES: Feature[] = [
     }
   },
   {
-    feature: 'Dataframe Import',
+    feature: 'Mito in Dash',
+    planSupport: {
+      'Open Source': true,
+      'Pro': true,
+      'Enterprise': true 
+    }
+  },
+  {
+    feature: 'CSV, XLSX, Dataframe Import',
     planSupport: {
       'Open Source': true,
       'Pro': true,
@@ -83,7 +93,7 @@ const INTEGRATION_FEATURES: Feature[] = [
     }
   },
   {
-    feature: 'Formatting Export',
+    feature: 'Admin Settings',
     planSupport: {
       'Open Source': false,
       'Pro': false,
@@ -91,7 +101,7 @@ const INTEGRATION_FEATURES: Feature[] = [
     }
   },
   {
-    feature: 'Admin Settings',
+    feature: 'On-Prem AI',
     planSupport: {
       'Open Source': false,
       'Pro': false,
@@ -147,7 +157,7 @@ const PRESENTATION_FEATURES: Feature[] = [
   {
     feature: 'Graph Formatting',
     planSupport: {
-      'Open Source': false,
+      'Open Source': true,
       'Pro': true,
       'Enterprise': true 
     }
@@ -173,6 +183,14 @@ const PRESENTATION_FEATURES: Feature[] = [
     planSupport: {
       'Open Source': false,
       'Pro': true,
+      'Enterprise': true 
+    }
+  },
+  {
+    feature: 'Apply Custom Styling',
+    planSupport: {
+      'Open Source': false,
+      'Pro': false,
       'Enterprise': true 
     }
   },
@@ -251,22 +269,11 @@ const TRANSFORMATION_FEATURES: Feature[] = [
       'Enterprise': true 
     }
   },
-]
-
-const CODE_GENERATION_FEATURES: Feature[] = [
   {
-    feature: 'Code Generation',
-    planSupport: {
-      'Open Source': true,
-      'Pro': true,
-      'Enterprise': true 
-    }
-  },
-  {
-    feature: 'Optimized Generated Code',
+    feature: 'User Defined Functions',
     planSupport: {
       'Open Source': false,
-      'Pro': true,
+      'Pro': false,
       'Enterprise': true 
     }
   },
@@ -333,39 +340,18 @@ const SUPPORT_FEATURES: Feature[] = [
     }
   },
 ]
-// Make Intercom accessible globally
-declare global {
-  interface Window {
-      Intercom: any;
-  }
-}
 
 const Plans: NextPage = () => {
 
   const [displayDropdown, setDisplayDropdown] = useState<boolean>(false)
   const [mobilePlanDisplayed, setMobilePlanDisplayed] = useState<PlanType>('Pro')
 
-  useEffect(() => {
-    if (window.Intercom) {
-      window.Intercom("boot", {
-        api_base: "https://api-iam.intercom.io",
-        app_id: "mu6azgiv"
-      });
-    }
-  }, [])
-
-  // Update intercom whenever we rerender
-  useEffect(() => {
-    if (window.Intercom) {
-      window.Intercom("update");
-    }
-  })
-
   return (
     <>
       <Head>
-        <title>Mito | Plans </title>
+        <title>Pricing & Plans | Mito </title>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="description" content=" Mito makes Python data science easier, with spreadsheet automation, code generation, and AI assistance. Check out plans and pricing for Mito." />
       </Head>
       
       <Header/>
@@ -378,14 +364,14 @@ const Plans: NextPage = () => {
                 Plans & Pricing
               </h1>
               <p className={titleStyles.description}>
-                Use Mito alone or with your team. Teams that use Mito save days a month on repetative spreadsheet workflows.
+                Use Mito alone, with your team, or turn your entire organization into Automators.
               </p>
             </section>
             <section className={plansStyles.plan_cards}>
               <div className={plansStyles.plan_card + ' ' + pageStyles.background_card}>
-                <h1 className={plansStyles.plan_card_header}>
+                <h2 className={plansStyles.plan_card_header}>
                   Open Source
-                </h1>
+                </h2>
                 <p className={plansStyles.price_text}>
                   $0
                 </p>
@@ -395,47 +381,48 @@ const Plans: NextPage = () => {
                 <div className={plansStyles.plan_bullets_container}> 
                   <PlanBullet>
                     <p>
-                      Data exploration tools
+                      50 AI Completions per month
                     </p>
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Data transformation tools
+                      AI Chat, Agent, and Autocomplete
                     </p>
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Automatic code generation
+                      Basic Mito Spreadsheet
                     </p>
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Customer support
+                      Community Support
                     </p>
                   </PlanBullet>
                 </div>
                 <div className={plansStyles.plan_cta}>
                   <TextButton 
-                    text='Get Started'
+                    text='Install Now'
                     href={MITO_INSTALLATION_DOCS_LINK}
+                    className={PLAUSIBLE_INSTALL_DOCS_CTA_LOCATION_PLANS_OS}
                   />
                 </div>
               </div>
 
               <div className={plansStyles.plan_card + ' ' + pageStyles.gradient_card} id={PRO_PLAN_ID}>
-                <h1 className={plansStyles.plan_card_header}>
+                <h2 className={plansStyles.plan_card_header}>
                   Pro
-                </h1>
+                </h2>
                 <p className={plansStyles.price_text}>
-                  $149.99 a month
+                  $20/user per month
                 </p>
                 <p className={plansStyles.plan_description}>
-                  For practitioners or small teams automating spreadsheet processes.
+                  For practitioners or small teams looking to be effective with Python.
                 </p>
                 <div className={plansStyles.plan_bullets_container}> 
                   <PlanBullet>
                     <p>
-                      All of Open Source, and:
+                      Unlimited AI Completions
                     </p>
                   </PlanBullet>
                   <PlanBullet>
@@ -445,12 +432,12 @@ const Plans: NextPage = () => {
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Advanced features
+                      Advanced Mito Spreadsheet
                     </p>
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Dedicated customer support
+                      Dedicated Support
                     </p>
                   </PlanBullet>
                 </div>
@@ -463,14 +450,14 @@ const Plans: NextPage = () => {
               </div>
 
               <div className={plansStyles.plan_card + ' ' + pageStyles.background_card}>
-                <h1 className={plansStyles.plan_card_header}>
+                <h2 className={plansStyles.plan_card_header}>
                   Enterprise
-                </h1>
+                </h2>
                 <p className={plansStyles.price_text}>
                   Contact Us
                 </p>
                 <p className={plansStyles.plan_description}>
-                  For teams looking to transition from spreadsheets to Python for end-to-end automation.
+                  For teams that want to connect Mito to custom databases, LLMs, and other internal infrastructure.
                 </p>
                 <div className={plansStyles.plan_bullets_container}> 
                   <PlanBullet>
@@ -485,7 +472,7 @@ const Plans: NextPage = () => {
                   </PlanBullet>
                   <PlanBullet>
                     <p>
-                      Custom integrations
+                      LLM and Database integrations
                     </p>
                   </PlanBullet>
                   <PlanBullet>
@@ -497,18 +484,25 @@ const Plans: NextPage = () => {
                 
                 <div className={plansStyles.plan_cta}>
                   <TextButton 
-                    text='Contact Us'
-                    href={"mailto:jake@sagacollab.com?cc=aaron@sagacollab.com, nate@sagacollab.com&subject=Mito Enterprise Plan"}
+                    text='Book a Demo'
+                    href={CALENDLY_LINK}
+                    className={PLAUSIBLE_BOOK_A_DEMO_CTA_PRESSED_PLANS_PAGE}
                   />
                 </div>
               </div>
             </section>
 
-            <section className={'display-mobile-only'}>
+            <section>
+                <h2 className={titleStyles.title}>
+                  Mito Spreadsheet Features
+                </h2>
+            </section>
+
+            <section className={'only-on-mobile'}>
               <div className={pageStyles.subsection + ' flex-row'}>
-                <h1 className={plansStyles.features_in_text}>
+                <h2 className={plansStyles.features_in_text}>
                   Features in 
-                </h1>
+                </h2>
                 <div className='flex-column'>
                   <TranslucentButton
                     onClick={() => setDisplayDropdown(true)}
@@ -539,78 +533,69 @@ const Plans: NextPage = () => {
               </div>
             </section>
 
-            <section className={pageStyles.suppress_section_margin_top + ' display-mobile-only'}>
-              <FeatureSection
+            <section className={pageStyles.suppress_section_margin_top + ' only-on-mobile'}>
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Integration'
                 features={INTEGRATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Exploration'
                 features={EXPLORATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Presentation'
                 features={PRESENTATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Transformation'
                 features={TRANSFORMATION_FEATURES}
               />
-              <FeatureSection
-                mobilePlanDisplayed={mobilePlanDisplayed}
-                sectionTitle='Code Generation'
-                features={CODE_GENERATION_FEATURES}
-              />
-              <FeatureSection
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Privacy'
                 features={PRIVACY_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 mobilePlanDisplayed={mobilePlanDisplayed}
                 sectionTitle='Support'
                 features={SUPPORT_FEATURES}
               />
             </section>
-            <section className={pageStyles.suppress_section_margin_top + ' ' + plansStyles.plan_feature_grid_container + ' display-desktop-only-inline-block'}>
-              <FeatureSection
+            <section className={pageStyles.suppress_section_margin_top + ' ' + plansStyles.plan_feature_grid_container + ' only-on-desktop-inline-block'}>
+              <PlansFeatureGroup
                   sectionTitle='Integration'
                   features={INTEGRATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 sectionTitle='Exploration'
                 features={EXPLORATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 sectionTitle='Transformation'
                 features={TRANSFORMATION_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 sectionTitle='Presentation'
                 features={PRESENTATION_FEATURES}
               />
-              <FeatureSection
-                sectionTitle='Code Generation'
-                features={CODE_GENERATION_FEATURES}
-              />
-              <FeatureSection
+              <PlansFeatureGroup
                 sectionTitle='Privacy'
                 features={PRIVACY_FEATURES}
               />
-              <FeatureSection
+              <PlansFeatureGroup
                 sectionTitle='Support'
                 features={SUPPORT_FEATURES}
               />
             </section>
 
             <section id='mito_pro_roadmap'>
-                <h1 className={titleStyles.title}>
+                <h2 className={titleStyles.title}>
                     Mito Pro & Enterprise Features
-                </h1>
+                </h2>
             </section>
             <section>
                   <div className={pageStyles.subsection}>
@@ -618,9 +603,9 @@ const Plans: NextPage = () => {
                           <div className={iconAndTextCardStyles.icon}>
                               <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                           </div>
-                          <h1>
-                              Shareable <br/> notebooks
-                          </h1>
+                          <h2>
+                            Shareable <br/> notebooks
+                          </h2>
                           <p>
                             Share notebooks with Mito embedded in them so colleagues can continue the analysis in Mito. (coming soon)
                           </p>
@@ -629,11 +614,11 @@ const Plans: NextPage = () => {
                           <div className={iconAndTextCardStyles.icon}>
                               <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                           </div>
-                          <h1>
+                          <h2>
                             On-prem <br/> AI
-                          </h1>
+                          </h2>
                           <p>
-                            Use a locally deployed large language model to power Mito AI, so you can be sure no data ever leaves your system. (coming soon)
+                            Use a locally deployed large language model to power Mito AI, so you can be sure no data ever leaves your system.
                           </p>
                       </div>
                   </div>
@@ -642,9 +627,9 @@ const Plans: NextPage = () => {
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
+                        <h2>
                           Advanced <br/> formatting
-                        </h1>
+                        </h2>
                         <p>
                           Utilize Excel-like formatting and conditional formatting to make your analysis stand out.
                         </p>
@@ -653,9 +638,9 @@ const Plans: NextPage = () => {
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
+                        <h2>
                             Script <br/> scheduling
-                        </h1>
+                        </h2>
                         <p>
                             Schedule scripts to run automatically to fully automate reports (coming soon)
                         </p>
@@ -666,22 +651,22 @@ const Plans: NextPage = () => {
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
-                          Connect to more data sources
-                        </h1>
+                        <h2>
+                          Integrate with <br/> data sources
+                        </h2>
                         <p>
-                          Connect to databases so users can import any data set without having to write custom pandas code. (coming soon)
+                          Connect to databases so users can import any data set without having to write custom pandas code.
                         </p>
                     </div>
                     <div className={iconAndTextCardStyles.icon_and_text_card + ' ' + pageStyles.subsection_second_element_mobile_spacing}>
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
+                        <h2>
                           Feature <br/> settings
-                        </h1>
+                        </h2>
                         <p>
-                          Customize Mito by toggling code optimization, auto-documentation, seleting between light and dark mode, and more. (coming soon)
+                          Customize Mito by toggling on/off onboarding tours, support locations, seleting between light and dark mode, and more.
                         </p>
                     </div>
                 </div>
@@ -690,20 +675,20 @@ const Plans: NextPage = () => {
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
+                        <h2>
                           Custom <br /> transformations
-                        </h1>
+                        </h2>
                         <p>
-                          Import custom Python snippets to use within the Mito Spreadsheet. Add completely new transformations directly into the Mitosheet. (coming soon)
+                          Import custom Python snippets to use within the Mito Spreadsheet. Add completely new transformations directly into the Mitosheet.
                         </p>
                     </div>
                     <div className={iconAndTextCardStyles.icon_and_text_card + ' ' + pageStyles.subsection_second_element_mobile_spacing}>
                         <div className={iconAndTextCardStyles.icon}>
                             <Image className={iconAndTextCardStyles.icon} src={FlagIcon} alt='icon'></Image>
                         </div>
-                        <h1>
+                        <h2>
                           Advanced <br/> analysis
-                        </h1>
+                        </h2>
                         <p>
                           Go beyond basic data cleaning and analysis features with support for regressions, fuzzy matching and clustering. (coming soon)
                         </p>
@@ -723,9 +708,9 @@ const Plans: NextPage = () => {
             </section>
               
             <section >
-              <h1 className='center'>
+              <h2 className='center'>
                 Frequently Asked Questions
-              </h1>
+              </h2>
               <FAQCard title='What telemetry do we collect?' id={PRIVATE_TELEMTRY_FAQ_ID}>
                 <div>
                   <p>
@@ -745,7 +730,7 @@ const Plans: NextPage = () => {
               <FAQCard title='Where is Mito installable?'>
                 <div>
                   <p>
-                    Mito is installable in Jupyter Lab 2.0, Jupyter Lab 3.0 and Jupyter Notebooks. Mito does not work in VSCode, Google Collab, Streamlit or any other IDE&apos;s. 
+                    Out of the box, Mito is installable in Jupyter Lab 3.0, Jupyter Notebooks, Streamlit, and Dash. If you want to install Mito in VSCode, Google Collab or a custom app, <a href={"mailto:jake@sagacollab.com?subject=Change Plan"} className={pageStyles.link}>email us</a>. 
                   </p>
                 </div>
               </FAQCard>
@@ -759,9 +744,8 @@ const Plans: NextPage = () => {
             </section>
 
             <section className={pageStyles.background_card}>
-              <DownloadCTACard />
-            </section>              
-            
+              <ContactCTACard />
+            </section>
         </main>
 
         <Footer />

@@ -7,10 +7,11 @@
 Utilities to help with type functions
 """
 
-from distutils.version import LooseVersion
+from packaging.version import Version
 from typing import Any, Dict, List, Optional, Tuple, Union
 import pandas as pd
 import numpy as np
+import datetime
 
 from mitosheet.public.v1.sheet_functions.sheet_function_utils import is_series_of_constant
 
@@ -59,6 +60,12 @@ def put_nan_indexes_back(series: pd.Series, original_index: pd.Index) -> pd.Seri
 
 def get_to_datetime_params(string_series: pd.Series) -> Dict[str, Any]:
 
+    # If the series is already full of datetime objects, then we don't need to 
+    # guess a datetime format. 
+    if is_series_full_of_datetimes(string_series):
+        return {}
+
+
     detected_format = get_datetime_format(string_series)
 
     # If we detect a format, we return that. This works for all pandas versions
@@ -69,7 +76,7 @@ def get_to_datetime_params(string_series: pd.Series) -> Dict[str, Any]:
     
 
     # If pandas < 2.0, we can use infer_datetime_format
-    if LooseVersion(pd.__version__) < LooseVersion('2.0'):
+    if Version(pd.__version__) < Version('2.0'):
         return {
             'infer_datetime_format': True
         }
@@ -79,6 +86,9 @@ def get_to_datetime_params(string_series: pd.Series) -> Dict[str, Any]:
         'format': 'mixed'
     }
 
+def is_series_full_of_datetimes(string_series: pd.Series) -> bool:
+    return all(isinstance(x, datetime.datetime) for x in string_series)
+
 
 def get_datetime_format(string_series: pd.Series) -> Optional[str]:
     """
@@ -86,20 +96,21 @@ def get_datetime_format(string_series: pd.Series) -> Optional[str]:
     """
     # Import log function here to avoid circular import
     from mitosheet.telemetry.telemetry_utils import log
+    
+    # Filter to only the strings since that is all we're convertin
+    string_series = string_series[string_series.apply(lambda x: isinstance(x, str))]
 
     # If we can convert all non null inputs, then we assume we guessed correctly
     non_null_inputs = string_series[~string_series.isna()]
 
     # If we're on a older verison of pandas, we just check if infer_datetime_format=True works
-    if LooseVersion(pd.__version__) < LooseVersion('2.0'):
+    if Version(pd.__version__) < Version('2.0'):
         converted = pd.to_datetime(non_null_inputs, errors='coerce', infer_datetime_format=True)
         if converted.isna().sum() == 0:
             return None
 
     # TODO: Add the most popular formats to here and check them first before 
     # trying all of the formats below for performance.
-
-    # Then we try a bunch of other formats it could be
     sample_string_datetime = string_series[string_series.first_valid_index()]
     FORMATS = [
         '%m{s}%d{s}%Y', 
@@ -110,6 +121,7 @@ def get_datetime_format(string_series: pd.Series) -> Optional[str]:
         '%m{s}%d{s}%Y %H:%M:%S', 
         '%Y{s}%m{s}%d  %H:%M:%S',
         '%Y{s}%d{s}%m  %H:%M:%S', 
+
     ]
     SEPERATORS = ['/', '-', '.', ',', ':', ' ', '']
 

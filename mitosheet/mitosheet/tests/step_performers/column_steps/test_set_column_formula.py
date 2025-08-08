@@ -13,8 +13,11 @@ from mitosheet.column_headers import get_column_header_id
 from mitosheet.step_performers.sort import SORT_DIRECTION_ASCENDING
 from mitosheet.tests.test_utils import (create_mito_wrapper_with_data,
                                         create_mito_wrapper)
+from mitosheet.tests.decorators import pandas_post_1_only
 from mitosheet.types import FORMULA_ENTIRE_COLUMN_TYPE
 from mitosheet.utils import get_new_id
+
+from mitosheet.errors import MitoError
 
 
 def test_edit_cell_formula_on_message_receive():
@@ -136,11 +139,13 @@ def test_only_writes_single_code():
     mito.set_formula('=100', 0, 'B', add_column=True)
 
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', df1['A'])", 
+        'from mitosheet.public.v3 import *', 
         '',
-        "df1.insert(2, 'C', df1['B'])",
+        "df1['B'] = df1['A']", 
+        '',
+        "df1['C'] = df1['B']",
         '', 
-        "df1.insert(3, 'D', df1['A'])", 
+        "df1['D'] = df1['A']", 
         '',
         "df1['B'] = 100", 
         '',
@@ -155,6 +160,7 @@ def test_can_set_formula_referencing_datetime():
         pd.DataFrame(data={pd.to_datetime('12-22-1997'): [1], 'B': [1]})
     )
 
+@pandas_post_1_only
 def test_can_set_formula_referencing_timedelta():
     df = pd.DataFrame(data={pd.to_timedelta('2 days 00:00:00'): [1]})
     mito = create_mito_wrapper(df)
@@ -174,6 +180,8 @@ def test_inplace_edit_overwrites_properly():
     mito.undo()
 
     assert mito.transpiled_code == [
+        'from mitosheet.public.v3 import *', 
+        '',
         "df1['A'] = df1['A'] + 2", 
         '',
     ]
@@ -199,7 +207,9 @@ def test_set_formula_then_rename_no_optimize_yet():
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1], 'C': [10]}))
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', 0)", 
+        'from mitosheet.public.v3 import *', 
+        '',
+        "df1['B'] = 0", 
         '',
         "df1 = df1.sort_values(by='B', ascending=True, na_position='first')", 
         '',
@@ -218,7 +228,9 @@ def test_set_formula_then_delete_optimize():
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1]}))
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', 0)", 
+        'from mitosheet.public.v3 import *', 
+        '',
+        "df1['B'] = 0", 
         '',
         "df1 = df1.sort_values(by='B', ascending=True, na_position='first')",
         '',
@@ -238,7 +250,9 @@ def test_set_formula_then_delete_optimizes_multiple():
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1]}))
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', 0)", 
+        'from mitosheet.public.v3 import *', 
+        '',
+        "df1['B'] = 0", 
         '',
         "df1 = df1.sort_values(by='B', ascending=True, na_position='first')",
         '',
@@ -259,9 +273,11 @@ def test_set_multiple_formula_then_delete_optimizes_multiple():
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1]}))
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', 0)", 
+        'from mitosheet.public.v3 import *', 
         '',
-        "df1.insert(2, 'C', 0)", 
+        "df1['B'] = 0", 
+        '',
+        "df1['C'] = 0", 
         '',
         "df1 = df1.sort_values(by='B', ascending=True, na_position='first')",
         '',
@@ -278,7 +294,9 @@ def test_set_column_formula_in_duplicate_does_not_overoptmize():
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1], 'B': [0]}))
     assert mito.transpiled_code == [
-        "df1.insert(1, 'B', 0)", 
+        'from mitosheet.public.v3 import *', 
+        '',
+        "df1['B'] = 0", 
         '',
         "df1_copy = df1.copy(deep=True)",
         '',
@@ -516,6 +534,101 @@ def test_set_specific_index_labels_twice():
     mito.set_formula('=A1', 0, 'B', index_labels=[0])
 
     assert mito.dfs[0].equals(pd.DataFrame({'A': [1, 2, 3], 'B': [2, 0, 0]}))
+
+def test_set_specific_index_labels_to_header_header():
+    mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3]}))
+    mito.add_column(0, 'B')
+    mito.set_formula('=SUM(A:A)', 0, 'B', index_labels=[0])
+
+    assert mito.dfs[0].equals(pd.DataFrame({'A': [1, 2, 3], 'B': [6, 0, 0]}))
+
+
+def test_set_specific_index_labels_to_header_header_multiple_header_dependencies():
+    mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3], 'B': [4, 5, 6]}))
+    mito.add_column(0, 'C')
+    mito.set_formula('=SUM(A:B)', 0, 'C', index_labels=[0])
+
+    assert mito.dfs[0].equals(pd.DataFrame({'A': [1, 2, 3], 'B': [4, 5, 6], 'C': [21, 0, 0]}))
+
+CROSS_SHEET_TESTS = [
+    (
+        pd.DataFrame({'A': [1, 2, 3]}),
+        pd.DataFrame({'B': [1, 2, 3], 'C': [4, 5, 6]}),
+        '=VLOOKUP(A0, df2!B:C, 2)',
+        'D',
+        pd.DataFrame({'A': [1, 2, 3], 'D': [4, 5, 6]})
+    ),
+    (
+        pd.DataFrame({'A': [1, 2, 3]}),
+        pd.DataFrame({'A': [1, 2, 3], 'C': [4, 5, 6]}),
+        '=VLOOKUP(A0, df2!A:C, 2)',
+        'D',
+        pd.DataFrame({'A': [1, 2, 3], 'D': [4, 5, 6]})
+    ),
+    (
+        pd.DataFrame({'A': [1, 2, 3]}),
+        pd.DataFrame({'A': [1, 2, 3], 'C': [4, 5, 6]}),
+        '=VLOOKUP(A0, df2!A:C, 2)',
+        'D',
+        pd.DataFrame({'A': [1, 2, 3], 'D': [4, 5, 6]})
+    ),
+    (
+        pd.DataFrame({'A': [1, 2, 3]}),
+        pd.DataFrame({'key': [2, 3], 'value': ['b', 'c']}),
+        '=VLOOKUP(A0, df2!key:value, 2)',
+        'B',
+        pd.DataFrame({'A': [1, 2, 3], 'B': [None, 'b', 'c']})
+    ),
+    (
+        pd.DataFrame({'A': [1, 2, 3]}),
+        pd.DataFrame({'key': [1, 2, 3], 'value': ['a', 'b', 'c']}, index=[10, 11, 12]),
+        '=VLOOKUP(A0, df2!key:value, 2)',
+        'B',
+        pd.DataFrame({'A': [1, 2, 3], 'B': ['a', 'b', 'c']})
+    ),
+    (
+        pd.DataFrame({'A': [1, 2, 3], 'B': [4, 5, 6]}),
+        pd.DataFrame({'key': [1, 2, 3], 'value': [7, 8, 9]}),
+        '=SUM(B0, VLOOKUP(A0, df2!key:value, 2))',
+        'C',
+        pd.DataFrame({'A': [1, 2, 3], 'B': [4, 5, 6], 'C': [11, 13, 15]})
+    )
+]
+
+@pytest.mark.parametrize("input_df_1, input_df_2, formula, column_header, output_df", CROSS_SHEET_TESTS)
+def test_cross_sheet_formula(input_df_1, input_df_2, formula, column_header, output_df):
+    mito = create_mito_wrapper(input_df_1, input_df_2)
+    mito.add_column(0, column_header)
+    mito.set_formula(formula, 0, column_header)
+    assert mito.dfs[0].equals(output_df)
+
+INVALID_CROSS_SHEET_TESTS = [
+    ( "=VLOOKUP(df2!B0, df2!B:C, 2)" ),
+    ( "=VLOOKUP(A0, df2!B0:C0, 2)" ),
+    ( "=VLOOKUP(df2!A0, df2!B:C, 2)" ),
+]
+
+@pytest.mark.parametrize("formula", INVALID_CROSS_SHEET_TESTS)
+def test_invalid_cross_sheet_formula(formula):
+    mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3]}), pd.DataFrame({'B': [1, 2, 3], 'C': [4, 5, 6]}))
+    mito.add_column(0, 'D')
+    with pytest.raises(MitoError) as e_info:
+        mito.mito_backend.steps_manager.handle_edit_event({
+            'event': 'edit_event',
+            'id': get_new_id(),
+            'type': 'set_column_formula_edit',
+            'step_id': get_new_id(),
+            'params': {
+                'sheet_index': 0,
+                'column_id': get_column_header_id('D'),
+                'formula_label': 0,
+                'index_labels_formula_is_applied_to': {'type': FORMULA_ENTIRE_COLUMN_TYPE},
+                'old_formula': '=0',
+                'new_formula': formula
+            }
+        })
+
+    assert e_info.value.type_ == 'invalid_formula_error'
 
 def test_set_specific_index_labels_then_entire_column():
     mito = create_mito_wrapper(pd.DataFrame({'A': [1, 2, 3]}))

@@ -4,13 +4,15 @@
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the The Mito Enterprise license.
 
-from typing import Any, Dict, Optional, Union
+from ast import List
+import datetime
+import pprint
+from typing import Any, Callable, Dict, Optional, Union
 import os
+from mitosheet.enterprise.license_key import decode_license_to_date
 from mitosheet.telemetry.telemetry_utils import log
 from mitosheet.types import CodeSnippetEnvVars
 from mitosheet.user.utils import is_enterprise
-from mitosheet._version import package_name
-
 
 # Note: Do not change these keys, we need them for looking up 
 # the environment variables from previous mito_config_versions.
@@ -23,8 +25,19 @@ MITO_CONFIG_DISABLE_TOURS = 'MITO_CONFIG_DISABLE_TOURS'
 MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT = 'MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT'
 MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT = 'MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT'
 MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION = 'MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION'
+MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING = 'MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING'
+MITO_CONFIG_FEATURE_DISPLAY_CODE_OPTIONS = 'MITO_CONFIG_FEATURE_DISPLAY_CODE_OPTIONS'
+MITO_CONFIG_FEATURE_TELEMETRY = 'MITO_CONFIG_FEATURE_TELEMETRY'
+MITO_CONFIG_PRO = 'MITO_CONFIG_PRO'
+MITO_CONFIG_ENTERPRISE = 'MITO_CONFIG_ENTERPRISE'
+MITO_CONFIG_ENTERPRISE_TEMP_LICENSE = 'MITO_CONFIG_ENTERPRISE_TEMP_LICENSE'
 MITO_CONFIG_LLM_URL = 'MITO_CONFIG_LLM_URL'
 MITO_CONFIG_ANALYTICS_URL = 'MITO_CONFIG_ANALYTICS_URL'
+MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH = 'MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH'
+MITO_CONFIG_CUSTOM_IMPORTERS_PATH = 'MITO_CONFIG_CUSTOM_IMPORTERS_PATH'
+MITO_CONFIG_LOG_SERVER_URL = 'MITO_CONFIG_LOG_SERVER_URL'
+MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL = 'MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL'
+
 
 # Note: The below keys can change since they are not set by the user.
 MITO_CONFIG_CODE_SNIPPETS = 'MITO_CONFIG_CODE_SNIPPETS'
@@ -32,6 +45,36 @@ MITO_CONFIG_CODE_SNIPPETS = 'MITO_CONFIG_CODE_SNIPPETS'
 # The default values to use if the mec does not define them
 DEFAULT_MITO_CONFIG_SUPPORT_EMAIL = 'founders@sagacollab.com'
 DEFAULT_MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL = 'founders@sagacollab.com'
+
+# Since Mito needs to look up individual environment variables, we need to 
+# know the names of the variables associated with each mito config version. 
+# To do so we store them as a list here. 
+MEC_VERSION_KEYS = {
+    '1': [MITO_CONFIG_VERSION, MITO_CONFIG_SUPPORT_EMAIL],
+    '2': [
+        MITO_CONFIG_VERSION, 
+        MITO_CONFIG_SUPPORT_EMAIL, 
+        MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL, 
+        MITO_CONFIG_CODE_SNIPPETS_VERSION,
+        MITO_CONFIG_CODE_SNIPPETS_URL, 
+        MITO_CONFIG_DISABLE_TOURS,
+        MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT,
+        MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT,
+        MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION,
+        MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING,
+        MITO_CONFIG_FEATURE_DISPLAY_CODE_OPTIONS,
+        MITO_CONFIG_LLM_URL,
+        MITO_CONFIG_ANALYTICS_URL,
+        MITO_CONFIG_LOG_SERVER_URL,
+        MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL,
+        MITO_CONFIG_FEATURE_TELEMETRY,
+        MITO_CONFIG_PRO,
+        MITO_CONFIG_ENTERPRISE,
+        MITO_CONFIG_ENTERPRISE_TEMP_LICENSE,
+        MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH,
+        MITO_CONFIG_CUSTOM_IMPORTERS_PATH,
+    ]
+}
 
 def upgrade_mec_1_to_2(mec: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -50,22 +93,18 @@ def upgrade_mec_1_to_2(mec: Dict[str, Any]) -> Dict[str, Any]:
         'MITO_CONFIG_CODE_SNIPPETS_VERSION': None,
         'MITO_CONFIG_CODE_SNIPPETS_URL': None,
         'MITO_CONFIG_DISABLE_TOURS': None,
-        'MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT': None
+        'MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT': None,
+        
     }
     """
-    return {
-        MITO_CONFIG_VERSION: '2',
-        MITO_CONFIG_SUPPORT_EMAIL: mec[MITO_CONFIG_SUPPORT_EMAIL],
-        MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL: None,
-        MITO_CONFIG_CODE_SNIPPETS_VERSION: None,
-        MITO_CONFIG_CODE_SNIPPETS_URL: None,
-        MITO_CONFIG_DISABLE_TOURS: None,
-        MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT: None,
-        MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT: None,
-        MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION: None,
-        MITO_CONFIG_LLM_URL: None,
-        MITO_CONFIG_ANALYTICS_URL: None,
-    }
+
+    # Find the new keys in version 2 that are not in version 1
+    new_keys = set(MEC_VERSION_KEYS['2']) - set(mec.keys())
+    for key in new_keys:
+        mec[key] = None
+
+    mec[MITO_CONFIG_VERSION] = '2'
+    return mec
 
 """
 When updating the MEC_VERSION, add a function here to update the previous mec to the new version. For example, 
@@ -97,26 +136,6 @@ def is_env_variable_set_to_true(env_variable: Union[str, int, bool]) -> bool:
     truth_values = ['True', 'true', True, 1, '1', 't', 'T']
     return env_variable in truth_values
 
-# Since Mito needs to look up individual environment variables, we need to 
-# know the names of the variables associated with each mito config version. 
-# To do so we store them as a list here. 
-MEC_VERSION_KEYS = {
-    '1': [MITO_CONFIG_VERSION, MITO_CONFIG_SUPPORT_EMAIL],
-    '2': [
-        MITO_CONFIG_VERSION, 
-        MITO_CONFIG_SUPPORT_EMAIL, 
-        MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL, 
-        MITO_CONFIG_CODE_SNIPPETS_VERSION,
-        MITO_CONFIG_CODE_SNIPPETS_URL, 
-        MITO_CONFIG_DISABLE_TOURS,
-        MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT,
-        MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT,
-        MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION,
-        MITO_CONFIG_LLM_URL,
-        MITO_CONFIG_ANALYTICS_URL
-    ]
-}
-
 def create_mec_from_environment_variables() -> Optional[Dict[str, Any]]:
     """
     Creates a Mito Enterprise Config object from the environment variables
@@ -131,6 +150,27 @@ def create_mec_from_environment_variables() -> Optional[Dict[str, Any]]:
         mec[key] = os.environ.get(key)
 
     return mec
+
+def get_enterprise_from_config(mito_config_enterprise: Optional[str], mito_config_enterprise_temp_license: Optional[str]) -> bool:
+    
+    if mito_config_enterprise is None and mito_config_enterprise_temp_license is None:
+        return False
+    
+    enterprise = mito_config_enterprise is not None and is_env_variable_set_to_true(mito_config_enterprise)
+    if enterprise:
+        return enterprise
+    
+    if mito_config_enterprise_temp_license is None:
+        return False
+    
+    enterprise_temp_license_string = mito_config_enterprise_temp_license
+    if enterprise_temp_license_string is not None:
+        enterprise_temp_license_date = decode_license_to_date(enterprise_temp_license_string)
+        enterprise_temp_license = enterprise_temp_license_date > datetime.date.today()
+        return enterprise_temp_license
+    
+    return False
+
 
 class MitoConfig:
     """
@@ -148,36 +188,40 @@ class MitoConfig:
         if self.mec is not None:
             log('loaded_mito_enterprise_config')
 
-    def get_version(self) -> str:
+    @property
+    def version(self) -> str:
         if self.mec is None or self.mec[MITO_CONFIG_VERSION] is None:
             return '2' # NOTE: update this to be the most recent version, when we bump the version
         return self.mec[MITO_CONFIG_VERSION]
-
-    def get_support_email(self) -> str:
+    
+    @property
+    def support_email(self) -> str:
         if self.mec is None or self.mec[MITO_CONFIG_SUPPORT_EMAIL] is None:
             return DEFAULT_MITO_CONFIG_SUPPORT_EMAIL
         return self.mec[MITO_CONFIG_SUPPORT_EMAIL]
 
-    def get_disable_tours(self) -> bool:
+    @property
+    def disable_tours(self) -> bool:
         if self.mec is None or self.mec[MITO_CONFIG_DISABLE_TOURS] is None:
             return False
 
         disable_tours = is_env_variable_set_to_true(self.mec[MITO_CONFIG_DISABLE_TOURS])
         return disable_tours
 
-    def get_enable_snowflake_import(self) -> bool:
+    @property
+    def enable_snowflake_import(self) -> bool:
         if self.mec is None or self.mec[MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT] is None:
             return False
 
         enable_snowflake_import = is_env_variable_set_to_true(self.mec[MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT])
         return enable_snowflake_import
     
-    def get_display_ai_transform(self) -> bool:
+    @property
+    def display_ai_transform(self) -> bool:
         """
         We display AI transformation on the frontend if:
         1. The user is not on Mito Enterprise
-        2. The user is not on mitosheet-private
-        3. MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION is not False
+        2. MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION is not False
 
         Note that this means that MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION not being set
         means we get a default value is True.
@@ -191,17 +235,16 @@ class MitoConfig:
                 return display_ai_transform
             
         on_enterprise = is_enterprise()
-        on_mitosheet_private = package_name == 'mitosheet-private'
 
-        if on_enterprise or on_mitosheet_private:
+        if on_enterprise:
             return False
         
         return True
     
-    def get_display_snowflake_import(self) -> bool:
+    @property
+    def display_snowflake_import(self) -> bool:
         """
-        We display the snowflake import on the frontend if the user is not on mitosheet-private, and 
-        MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT is not set to False.
+        We display the snowflake import on the frontend if MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT is not set to False.
 
         Note: That this just determines if the feature is __visible__ in the frontend, not if its enabled/disabled.
         To set the snowflake import as enabled, use MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT or be on Enterprise.
@@ -211,14 +254,38 @@ class MitoConfig:
             raw_display_snowflake_import = self.mec[MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT]
             display_snowflake_import = is_env_variable_set_to_true(raw_display_snowflake_import)
             return display_snowflake_import if raw_display_snowflake_import is not None else True # default to True
-        else:
-            on_mitosheet_private = package_name == 'mitosheet-private'
-
-            if on_mitosheet_private:
-                return False
         
         return True
         
+    @property
+    def display_scheduling(self) -> bool:
+        """
+        We display the scheduling functionality on the frontend if MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING is not set to False.
+
+        Note: That this just determines if the feature is __visible__ in the frontend, not if its enabled/disabled.
+        """
+        
+        if self.mec is not None:
+            raw_display_scheduling = self.mec[MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING]
+            display_scheduling = is_env_variable_set_to_true(raw_display_scheduling)
+            return display_scheduling if raw_display_scheduling is not None else True # default to True
+        
+        return True
+    
+    @property
+    def display_code_options(self) -> bool:
+        """
+        We display the code snippets functionality on the frontend if MITO_CONFIG_FEATURE_CODE_OPTIONS is not set to False.
+
+        Note: That this just determines if the feature is __visible__ in the frontend, not if its enabled/disabled.
+        """
+        
+        if self.mec is not None:
+            raw_display_code_options = self.mec[MITO_CONFIG_FEATURE_DISPLAY_CODE_OPTIONS]
+            display_scheduling = is_env_variable_set_to_true(raw_display_code_options)
+            return display_scheduling if raw_display_code_options is not None else True # default to True
+        
+        return True
 
     def _get_code_snippets_version(self) -> Optional[str]:
         if self.mec is None or self.mec[MITO_CONFIG_CODE_SNIPPETS_VERSION] is None:
@@ -235,7 +302,8 @@ class MitoConfig:
             return None
         return self.mec[MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL]
 
-    def get_code_snippets(self) -> Optional[CodeSnippetEnvVars]:
+    @property
+    def code_snippets(self) -> Optional[CodeSnippetEnvVars]:
         code_snippets_version = self._get_code_snippets_version()
         code_snippets_url = self._get_code_snippets_url()
         code_snippets_support_email = self._get_code_snippets_support_email()
@@ -262,28 +330,95 @@ class MitoConfig:
         }
         return code_snippets
     
-    def get_llm_url(self) -> Optional[str]:
+    @property
+    def llm_url(self) -> Optional[str]:
         if self.mec is None or self.mec[MITO_CONFIG_LLM_URL] is None:
             return None
         return self.mec[MITO_CONFIG_LLM_URL]
     
-    def get_analytics_url(self) -> Optional[str]:
+    @property
+    def analytics_url(self) -> Optional[str]:
         if self.mec is None or self.mec[MITO_CONFIG_ANALYTICS_URL] is None:
             return None
         return self.mec[MITO_CONFIG_ANALYTICS_URL]
+    
+    @property
+    def log_server_url(self) -> Optional[str]:
+        if self.mec is None or self.mec[MITO_CONFIG_LOG_SERVER_URL] is None:
+            return None
+        return self.mec[MITO_CONFIG_LOG_SERVER_URL]
+    
+    @property
+    def log_server_batch_interval(self) -> Optional[int]:
+        if self.mec is None or self.mec[MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL] is None:
+            return None
+        return int(self.mec[MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL])
+
+    @property
+    def custom_sheet_functions_path(self) -> Optional[str]:
+        if self.mec is None or self.mec[MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH] is None:
+            return None
+        else:
+            return self.mec[MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH]
+
+    @property
+    def custom_importers_path(self) -> Optional[str]:
+        if self.mec is None or self.mec[MITO_CONFIG_CUSTOM_IMPORTERS_PATH] is None:
+            return None
+        else:
+            return self.mec[MITO_CONFIG_CUSTOM_IMPORTERS_PATH]
+    
+    @property
+    def feature_telemetry(self) -> bool:
+        if self.mec is None or self.mec[MITO_CONFIG_FEATURE_TELEMETRY] is None:
+            return True
+
+        feature_telemetry = is_env_variable_set_to_true(self.mec[MITO_CONFIG_FEATURE_TELEMETRY])
+        return feature_telemetry
+    
+    @property
+    def pro(self) -> bool:
+        if self.mec is None or self.mec[MITO_CONFIG_PRO] is None:
+            return False
+
+        pro = is_env_variable_set_to_true(self.mec[MITO_CONFIG_PRO])
+        return pro
+    
+    @property
+    def enterprise(self) -> bool:
+        if self.mec is None or (
+            self.mec[MITO_CONFIG_ENTERPRISE] is None
+            and self.mec[MITO_CONFIG_ENTERPRISE_TEMP_LICENSE] is None
+        ):
+            return False
+        
+        return get_enterprise_from_config(
+            self.mec[MITO_CONFIG_ENTERPRISE],
+            self.mec[MITO_CONFIG_ENTERPRISE_TEMP_LICENSE]
+        )
 
     # Add new mito configuration options here ...
 
-    def get_mito_config(self) -> Dict[str, Any]:
+    @property
+    def mito_config_dict(self) -> Dict[str, Any]:
         return {
-            MITO_CONFIG_VERSION: self.get_version(),
-            MITO_CONFIG_SUPPORT_EMAIL: self.get_support_email(),
-            MITO_CONFIG_DISABLE_TOURS: self.get_disable_tours(),
-            MITO_CONFIG_CODE_SNIPPETS: self.get_code_snippets(),
-            MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT: self.get_enable_snowflake_import(),
-            MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT: self.get_display_snowflake_import(),
-            MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION: self.get_display_ai_transform(),
-            MITO_CONFIG_LLM_URL: self.get_llm_url(),
-            MITO_CONFIG_ANALYTICS_URL: self.get_analytics_url()
+            MITO_CONFIG_VERSION: self.version,
+            MITO_CONFIG_SUPPORT_EMAIL: self.support_email,
+            MITO_CONFIG_DISABLE_TOURS: self.disable_tours,
+            MITO_CONFIG_CODE_SNIPPETS: self.code_snippets,
+            MITO_CONFIG_FEATURE_ENABLE_SNOWFLAKE_IMPORT: self.enable_snowflake_import,
+            MITO_CONFIG_FEATURE_DISPLAY_SNOWFLAKE_IMPORT: self.display_snowflake_import,
+            MITO_CONFIG_FEATURE_DISPLAY_AI_TRANSFORMATION: self.display_ai_transform,
+            MITO_CONFIG_FEATURE_DISPLAY_SCHEDULING: self.display_scheduling,
+            MITO_CONFIG_FEATURE_DISPLAY_CODE_OPTIONS: self.display_code_options,
+            MITO_CONFIG_LLM_URL: self.llm_url,
+            MITO_CONFIG_ANALYTICS_URL: self.analytics_url,
+            MITO_CONFIG_LOG_SERVER_URL: self.log_server_url,
+            MITO_CONFIG_LOG_SERVER_BATCH_INTERVAL: self.log_server_batch_interval,
+            MITO_CONFIG_FEATURE_TELEMETRY: self.feature_telemetry,
+            MITO_CONFIG_CUSTOM_SHEET_FUNCTIONS_PATH: self.custom_sheet_functions_path,
+            MITO_CONFIG_CUSTOM_IMPORTERS_PATH: self.custom_importers_path,
+            MITO_CONFIG_PRO: self.pro,
+            MITO_CONFIG_ENTERPRISE: self.enterprise
         }
 

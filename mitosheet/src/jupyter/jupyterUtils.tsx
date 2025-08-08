@@ -16,99 +16,89 @@
  */
 
 
-import { convertBackendtoFrontendGraphParams } from "../components/taskpanes/Graph/graphUtils"
-import { AnalysisData, GraphDataBackend, GraphDataDict, GraphParamsBackend, PublicInterfaceVersion, SheetData, UserProfile } from "../types"
-import MitoAPI from "./api"
-import { notebookGetArgs, notebookOverwriteAnalysisToReplayToMitosheetCall, notebookWriteAnalysisToReplayToMitosheetCall, notebookWriteCodeSnippetCell, notebookWriteGeneratedCodeToCell } from "./notebook/extensionUtils"
+import {
+    AnalysisData,
+    MitoAPI,
+    PublicInterfaceVersion, SheetData, UserProfile
+} from "../mito";
+import { isInJupyterLabOrNotebook } from "../mito/utils/location";
 
-
-/**
- * NOTE: the next two functions are key to the proper functioning of Mito in
- * these two environments. As such, anytime we are in JupyterLab, the 
- * isInJupyterLab MUST return true. We check a variety of these conditions
- * to see if this works (including in cases when mito is remote). 
- * 
- * If you change this code, make sure to test it with remove servers that 
- * have non-standard URL schemes.
- */
-
-export const isInJupyterLab = (): boolean => {
-    return window.location.pathname.startsWith('/lab') ||
-        window.commands !== undefined ||
-        (window as any)._JUPYTERLAB !== undefined
-}
-export const isInJupyterNotebook = (): boolean => {
-    return window.location.pathname.startsWith('/notebooks') ||
-        (window as any).Jupyter !== undefined
-}
 
 export const writeAnalysisToReplayToMitosheetCall = (analysisName: string, mitoAPI: MitoAPI): void => {
-    if (isInJupyterLab()) {
+    if (isInJupyterLabOrNotebook()) {
         window.commands?.execute('mitosheet:write-analysis-to-replay-to-mitosheet-call', {
             analysisName: analysisName,
             mitoAPI: mitoAPI
         });
-    } else if (isInJupyterNotebook()) {
-        notebookWriteAnalysisToReplayToMitosheetCall(analysisName, mitoAPI);
     } else {
         console.error("Not detected as in Jupyter Notebook or JupyterLab")
     }
 }
 export const overwriteAnalysisToReplayToMitosheetCall = (oldAnalysisName: string, newAnalysisName: string, mitoAPI: MitoAPI): void => {
-    if (isInJupyterLab()) {
+    if (isInJupyterLabOrNotebook()) {
         window.commands?.execute('mitosheet:overwrite-analysis-to-replay-to-mitosheet-call', {
             oldAnalysisName: oldAnalysisName,
             newAnalysisName: newAnalysisName,
             mitoAPI: mitoAPI
         });
-    } else if (isInJupyterNotebook()) {
-        notebookOverwriteAnalysisToReplayToMitosheetCall(oldAnalysisName, newAnalysisName, mitoAPI);
     } else {
         console.error("Not detected as in Jupyter Notebook or JupyterLab")
     }
 }
 
 
-export const writeGeneratedCodeToCell = (analysisName: string, code: string[], telemetryEnabled: boolean, publicInterfaceVersion: PublicInterfaceVersion): void => {
-    if (isInJupyterLab()) {
-        window.commands?.execute('mitosheet:write-generated-code-cell', {
-            analysisName: analysisName,
-            code: code,
-            telemetryEnabled: telemetryEnabled,
-            publicInterfaceVersion: publicInterfaceVersion
-        });
-    } else if (isInJupyterNotebook()) {
-        notebookWriteGeneratedCodeToCell(analysisName, code, telemetryEnabled, publicInterfaceVersion);
+export const writeGeneratedCodeToCell = (analysisName: string, inputCellExecutionCount: number | null, code: string[], telemetryEnabled: boolean, publicInterfaceVersion: PublicInterfaceVersion, triggerUserEditedCodeDialog: (codeWithoutUserEdits: string[], codeWithUserEdits: string[]) => void, oldCode: string[], overwriteIfUserEditedCode?: boolean): void => {
+    if (isInJupyterLabOrNotebook()) {
+        if (inputCellExecutionCount) {
+            window.commands?.execute('mitosheet:write-generated-code-cell-by-execution-count', {
+                analysisName: analysisName,
+                inputCellExecutionCount: inputCellExecutionCount,
+                code: code,
+                telemetryEnabled: telemetryEnabled,
+                publicInterfaceVersion: publicInterfaceVersion,
+                oldCode: oldCode,
+            });
+        } else {
+            window.commands?.execute('mitosheet:write-generated-code-cell', {
+                analysisName: analysisName,
+                code: code,
+                telemetryEnabled: telemetryEnabled,
+                publicInterfaceVersion: publicInterfaceVersion,
+                oldCode: oldCode,
+                overwriteIfUserEditedCode: overwriteIfUserEditedCode,
+                triggerUserEditedCodeDialog: triggerUserEditedCodeDialog,
+            });
+        }
     } else {
         console.error("Not detected as in Jupyter Notebook or JupyterLab")
     }
 }
-
-
 
 export const writeCodeSnippetCell = (analysisName: string, code: string): void => {
-    if (isInJupyterLab()) {
+    if (isInJupyterLabOrNotebook()) {
         window.commands?.execute('mitosheet:write-code-snippet-cell', {
             analysisName: analysisName,
             code: code,
         });
-    } else if (isInJupyterNotebook()) {
-        notebookWriteCodeSnippetCell(analysisName, code);
     } else {
         console.error("Not detected as in Jupyter Notebook or JupyterLab")
     }
 }
 
 
-export const getArgs = (analysisToReplayName: string | undefined): Promise<string[]> => {
+export const getArgs = (analysisToReplayName: string | undefined, inputCellExecutionCount: number | null): Promise<string[]> => {
     return new Promise((resolve) => {
-        if (isInJupyterLab()) {
-            window.commands?.execute('mitosheet:get-args', {analysisToReplayName: analysisToReplayName}).then(async (args: string[]) => {
-                return resolve(args);
-            })
+        if (isInJupyterLabOrNotebook()) {
+            if (inputCellExecutionCount) {
+                window.commands?.execute('mitosheet:get-args-by-execution-count', {inputCellExecutionCount: inputCellExecutionCount}).then(async (args: string[]) => {
+                    return resolve(args);
+                })
+            } else {
+                window.commands?.execute('mitosheet:get-args', {analysisToReplayName: analysisToReplayName}).then(async (args: string[]) => {
+                    return resolve(args);
+                })
+            }
             return;
-        } else if (isInJupyterNotebook()) {
-            return resolve(notebookGetArgs(analysisToReplayName));
         } else {
             console.error("Not detected as in Jupyter Notebook or JupyterLab")
         }
@@ -133,20 +123,5 @@ export const getUserProfileFromString = (user_profile_json: string): UserProfile
     return userProfile;
 }
 export const getAnalysisDataFromString = (analysis_data_json: string): AnalysisData =>  {
-    const parsed = JSON.parse(analysis_data_json)
-
-    // Convert the graphData from backend to frontend form.
-    const graphDataDict: GraphDataDict = {} 
-    Object.entries(parsed['graphDataDict']).map(([graphID, graphDataBackend]) => {
-        const graphDataBackendTyped = graphDataBackend as GraphDataBackend
-        const graphParamsBackend: GraphParamsBackend = graphDataBackendTyped['graphParams']
-        const graphParamsFrontend = convertBackendtoFrontendGraphParams(graphParamsBackend)
-        graphDataDict[graphID] = {
-            ...graphDataBackendTyped,
-            graphParams: graphParamsFrontend
-        }
-    })
-
-    parsed['graphDataDict'] = graphDataDict;
-    return parsed;
+    return JSON.parse(analysis_data_json)
 }

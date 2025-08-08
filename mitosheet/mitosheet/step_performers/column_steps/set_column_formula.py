@@ -3,8 +3,8 @@
 
 # Copyright (c) Saga Inc.
 # Distributed under the terms of the GPL License.
-from copy import deepcopy
-from time import perf_counter
+import inspect
+import json
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import pandas as pd
@@ -12,15 +12,15 @@ import pandas as pd
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.code_chunks.step_performers.column_steps.set_column_formula_code_chunk import \
     SetColumnFormulaCodeChunk
-from mitosheet.errors import (MitoError, get_recent_traceback, make_execution_error,
+from mitosheet.errors import (MitoError, make_execution_error,
                               make_operator_type_error,
-                              make_unsupported_function_error,
-                              raise_error_if_column_ids_do_not_exist)
+                              make_unsupported_function_error)
 from mitosheet.parser import get_frontend_formula, parse_formula
 from mitosheet.state import State
 from mitosheet.step_performers.step_performer import StepPerformer
-from mitosheet.step_performers.utils import get_param
-from mitosheet.types import FORMULA_ENTIRE_COLUMN_TYPE, ColumnHeader, ColumnID, FormulaAppliedToType
+from mitosheet.step_performers.utils.utils import get_param
+from mitosheet.types import FORMULA_ENTIRE_COLUMN_TYPE, ColumnHeader, ColumnID, FormulaAppliedToType, StepType
+
 
 
 class SetColumnFormulaStepPerformer(StepPerformer):
@@ -39,7 +39,7 @@ class SetColumnFormulaStepPerformer(StepPerformer):
         return 'set_column_formula'
 
     @classmethod
-    def saturate(cls, prev_state: State, params: Dict[str, Any]) -> Dict[str, Any]:
+    def saturate(cls, prev_state: State, params: Dict[str, Any], previous_steps: List[StepType]) -> Dict[str, Any]:
         sheet_index: int = get_param(params, 'sheet_index')
         column_id: ColumnID = get_param(params, 'column_id')
         formula_label: Union[str, bool, int, float] = get_param(params, 'formula_label')
@@ -54,9 +54,9 @@ class SetColumnFormulaStepPerformer(StepPerformer):
         else:
             try:
                 # Try and parse the formula, letting it throw errors if it is invalid
-                parse_formula(new_formula, column_header, formula_label, index_labels_formula_is_applied_to, prev_state.dfs[sheet_index], throw_errors=True)
+                parse_formula(new_formula, column_header, formula_label, index_labels_formula_is_applied_to, prev_state.dfs, prev_state.df_names, sheet_index)
             except Exception as e:
-                params['new_formula'] = _get_fixed_invalid_formula(new_formula, column_header, formula_label, index_labels_formula_is_applied_to, prev_state.dfs[sheet_index])
+                params['new_formula'] = _get_fixed_invalid_formula(new_formula, column_header, formula_label, index_labels_formula_is_applied_to, prev_state.dfs, prev_state.df_names, sheet_index)
 
         return params
 
@@ -69,13 +69,8 @@ class SetColumnFormulaStepPerformer(StepPerformer):
         new_formula: str = get_param(params, 'new_formula')
         public_interface_version: int = get_param(params, 'public_interface_version')
 
-        raise_error_if_column_ids_do_not_exist(
-            'set column formula',
-            prev_state,
-            sheet_index,
-            column_id
-        )
-
+        df = prev_state.dfs[sheet_index]
+        df_name = prev_state.df_names[sheet_index]
         column_header = prev_state.column_ids.get_column_header_by_id(sheet_index, column_id)
 
         # Then we try and parse the formula
@@ -84,7 +79,9 @@ class SetColumnFormulaStepPerformer(StepPerformer):
             column_header,
             formula_label,
             index_labels_formula_is_applied_to,
-            prev_state.dfs[sheet_index],
+            prev_state.dfs,
+            prev_state.df_names,
+            sheet_index,
         )
 
         if public_interface_version == 1:
@@ -92,39 +89,75 @@ class SetColumnFormulaStepPerformer(StepPerformer):
         elif public_interface_version == 2:
             from mitosheet.public.v2 import FUNCTIONS
         elif public_interface_version == 3:
-            from mitosheet.public.v3 import FUNCTIONS # type: ignore
+            from mitosheet.public.v3 import FUNCTIONS  # type: ignore
         else:
             raise Exception(f'Please add support for public_interface_version={public_interface_version}')
+        
+        FUNCTIONS = {
+            **FUNCTIONS,
+            **{f.__name__: f for f in prev_state.user_defined_functions}
+        }
 
         # The formula can only reference known formulas
         missing_functions = new_functions.difference(set(FUNCTIONS.keys()))
         if any(missing_functions):
             raise make_unsupported_function_error(missing_functions, error_modal=False)
 
-        # We check out a new step
-        post_state = prev_state.copy(deep_sheet_indexes=[sheet_index])
-
-        # Update the column formula, and then execute the new formula graph
+        # Update the column formula
         try:
-            pandas_start_time = perf_counter()
-            exec_column_formula(post_state, post_state.dfs[sheet_index], sheet_index, column_id, formula_label, index_labels_formula_is_applied_to, new_formula, public_interface_version)
-            pandas_processing_time = perf_counter() - pandas_start_time
+            post_state, execution_data = cls.execute_through_transpile(
+                prev_state,
+                params
+            )
+
+            frontend_formula = get_frontend_formula(
+                new_formula,
+                formula_label,
+                post_state.dfs,
+                post_state.df_names,
+                sheet_index
+            )
+            
+            # If the user is setting the entire column, then there is only one formula for every cell in
+            # the entire column. But if they are just setting specific indexes, we need to store the formulas
+            # before this as well, so that we can figure out what formula is applied to each index
+            if index_labels_formula_is_applied_to['type'] == FORMULA_ENTIRE_COLUMN_TYPE:
+                post_state.column_formulas[sheet_index][column_id] = [{'frontend_formula': frontend_formula, 'location': index_labels_formula_is_applied_to, 'index': df.index.to_list()}]
+            else:
+                post_state.column_formulas[sheet_index][column_id].append({'frontend_formula': frontend_formula, 'location': index_labels_formula_is_applied_to, 'index': df.index.to_list()})
+
+            return post_state, execution_data
+        except TypeError as e:
+            # We catch TypeErrors specificially, so that we can case on operator errors, to 
+            # give better error messages
+            operator_type_error_details = get_details_from_operator_type_error(e)
+            if operator_type_error_details is not None:
+                # If there is an operator error, we handle it specially, to give the user
+                # more information about how to recover
+                raise make_operator_type_error(*operator_type_error_details)
+            else:
+                # If it's not an operator error, we just propagate the error up
+                raise e
+        except NameError as e:
+            # If we have a column header that does not exist in the formula, we may
+            # throw a name error, in which case we alert the user
+            column_header = str(e).split('\'')[1]
+            raise MitoError(
+                'no_column_error',
+                'No Column Exists',
+                f'Setting a column formula failed. The column "{str(column_header)}" referenced in the formula does not exist in {df_name}.',
+                error_modal=True
+            )
         except MitoError as e:
-            # Catch the error and make sure that we don't set the error modal
             e.error_modal = False
             raise e
         except Exception as e:
             raise make_execution_error(error_modal=False)
 
-        return post_state, {
-            'pandas_processing_time': pandas_processing_time
-        }
-
     @classmethod
     def transpile(
         cls,
         prev_state: State,
-        post_state: State,
         params: Dict[str, Any],
         execution_data: Optional[Dict[str, Any]],
     ) -> List[CodeChunk]:
@@ -134,7 +167,6 @@ class SetColumnFormulaStepPerformer(StepPerformer):
         return [
             SetColumnFormulaCodeChunk(
                 prev_state, 
-                post_state, 
                 get_param(params, 'sheet_index'),
                 get_param(params, 'column_id'),
                 get_param(params, 'formula_label'),
@@ -154,7 +186,9 @@ def _get_fixed_invalid_formula(
         column_header: ColumnHeader, 
         formula_label: Union[str, bool, int, float],
         index_labels_formula_is_applied_to: FormulaAppliedToType,
-        df: pd.DataFrame,
+        dfs: List[pd.DataFrame],
+        df_names: List[str],
+        sheet_index: int
     ) -> str:
     """
     A helper function that, given a formula, will try and fix
@@ -177,7 +211,7 @@ def _get_fixed_invalid_formula(
     for fixed_formula in POTENTIAL_VALID_FORMULAS:
         try:
             # Parse the formula, and return if it is valid
-            parse_formula(fixed_formula, column_header, formula_label, index_labels_formula_is_applied_to, df, throw_errors=True)
+            parse_formula(fixed_formula, column_header, formula_label, index_labels_formula_is_applied_to, dfs, df_names, sheet_index)
             return fixed_formula
         except:
             pass
@@ -238,88 +272,80 @@ def get_details_from_operator_type_error(error: TypeError) -> Optional[Tuple[str
 
     return None
 
-
-def exec_column_formula(
-    post_state: State, 
-    df: pd.DataFrame, 
-    sheet_index: int, 
-    column_id: ColumnID, 
-    formula_label: Union[str, bool, int, float], 
-    index_labels_formula_is_applied_to: FormulaAppliedToType,
-    spreadsheet_code: str,
-    public_interface_version: int
-) -> None:
+def get_user_defined_sheet_function_objects(state: Optional[State]) -> List[Any]:
     """
-    Helper function for refreshing the column when the formula is set
+     Build a function documentation object of the format:
+     {
+        function: string;
+        description: string;
+        search_terms: string[];
+        examples?: (string)[] | null;
+        syntax: string;
+        syntax_elements?: (SyntaxElementsEntity)[] | null;
+    }
+
+     Where the syntax elements are of the format:
+     {
+       element: string;
+       description: string;
+     }
+    
     """
 
-    df_name = post_state.df_names[sheet_index]
+    if state is None:
+        return []
 
-    if spreadsheet_code == '':
-        return
-
-    column_header = post_state.column_ids.get_column_header_by_id(sheet_index, column_id)
-    python_code, _, _, _ = parse_formula(
-        spreadsheet_code, 
-        column_header,
-        formula_label,
-        index_labels_formula_is_applied_to,
-        post_state.dfs[sheet_index],
-    )
-
-    try:
-        if public_interface_version == 1:
-            from mitosheet.public.v1 import FUNCTIONS as locals_for_exec
-        elif public_interface_version == 2:
-            from mitosheet.public.v2 import FUNCTIONS as locals_for_exec
-        elif public_interface_version == 3:
-            from mitosheet.public.v3 import FUNCTIONS, RollingRange
-            locals_for_exec = {**FUNCTIONS, 'RollingRange': RollingRange}
-        else:
-            raise Exception(f'Please add support for public_interface_version={public_interface_version}')
+    
+    sheet_function_objects = []
+    
+    for func in state.user_defined_functions:
+        name = func.__name__
         
-        # Exec the code, where the df is the original dataframe
-        # See explination here: https://www.tutorialspoint.com/exec-in-python
-        exec(
-            python_code,
-            {'df': df, 'pd': pd}, 
-            locals_for_exec
-        )
-        # Then, update the column spreadsheet code
-        frontend_formula = get_frontend_formula(
-            spreadsheet_code,
-            formula_label,
-            post_state.dfs[sheet_index]
-        )
-        
-        # If the user is setting the entire column, then there is only one formula for every cell in
-        # the entire column. But if they are just setting specific indexes, we need to store the formulas
-        # before this as well, so that we can figure out what formula is applied to each index
-        if index_labels_formula_is_applied_to['type'] == FORMULA_ENTIRE_COLUMN_TYPE:
-            post_state.column_formulas[sheet_index][column_id] = [{'frontend_formula': frontend_formula, 'location': index_labels_formula_is_applied_to, 'index': df.index.to_list()}]
-        else:
-            post_state.column_formulas[sheet_index][column_id].append({'frontend_formula': frontend_formula, 'location': index_labels_formula_is_applied_to, 'index': df.index.to_list()})
+        description = func.__doc__ if func.__doc__ is not None else ''
 
-    except TypeError as e:
-        # We catch TypeErrors specificially, so that we can case on operator errors, to 
-        # give better error messages
-        operator_type_error_details = get_details_from_operator_type_error(e)
-        if operator_type_error_details is not None:
-            # If there is an operator error, we handle it specially, to give the user
-            # more information about how to recover
-            raise make_operator_type_error(*operator_type_error_details)
-        else:
-            # If it's not an operator error, we just propagate the error up
-            raise e
-    except NameError as e:
-        # If we have a column header that does not exist in the formula, we may
-        # throw a name error, in which case we alert the user
-        column_header = str(e).split('\'')[1]
-        raise MitoError(
-            'no_column_error',
-            'No Column Exists',
-            f'Setting a column formula failed. The column "{str(column_header)}" referenced in the formula does not exist in {df_name}.',
-            error_modal=True
-        )
-    except Exception as e:
-        raise
+        # First, we check if the user has provided our doc-string format -- as doing so 
+        # makes our lives very easy
+        try:
+            documentation = json.loads(description)
+            if 'function' not in documentation:
+                raise Exception('No function name provided')
+
+            sheet_function_objects.append(documentation)
+            continue
+        except:
+            pass
+
+        # Otherwise, we build the function documentation object ourself. We make sure
+        # to strip unnecessary whitespace (leading tabs) out of the docstring
+        description = description.strip()
+        description = description.replace('\n\t', '\n')
+
+        # The search terms are any word in the description
+        # and filter out any words that are less than 3 characters
+        search_terms = description.split(' ')
+        search_terms = [term for term in search_terms if len(term) >= 3]
+
+        # The syntax is the function name, followed by the arguments
+        # We get the arguments by inspecting the function signature
+        syntax = name + '('
+        for arg in inspect.signature(func).parameters:
+            syntax += arg + ', '
+        syntax = syntax[:-2] + ')'
+
+        # The syntax elements are the arguments, and their types
+        syntax_elements = []
+        for arg in inspect.signature(func).parameters:
+            syntax_elements.append({
+                'element': arg,
+                'description': ''
+            })
+
+        sheet_function_objects.append({
+            'function': name,
+            'description': description,
+            'search_terms': search_terms,
+            'syntax': syntax,
+            'syntax_elements': syntax_elements
+        })
+    
+    return sheet_function_objects

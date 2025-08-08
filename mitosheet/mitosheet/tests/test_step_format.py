@@ -36,7 +36,8 @@ from mitosheet.step_performers import (
     ExportToFileStepPerformer,
     ResetIndexStepPerformer,
     SnowflakeImportStepPerformer,
-    AITransformationStepPerformer
+    AITransformationStepPerformer,
+    UserDefinedEditStepPerformer,
 )
 from mitosheet.step_performers.column_headers_transform import ColumnHeadersTransformStepPerformer
 from mitosheet.step_performers.import_steps.dataframe_import import DataframeImportStepPerformer
@@ -51,6 +52,9 @@ from mitosheet.enterprise.step_performers.one_hot_encoding import OneHotEncoding
 from mitosheet.step_performers.promote_row_to_header import PromoteRowToHeaderStepPerformer
 from mitosheet.pro.step_performers.set_dataframe_format import SetDataframeFormatStepPerformer
 from mitosheet.step_performers.transpose import TransposeStepPerformer
+from mitosheet.step_performers.user_defined_import import UserDefinedImportStepPerformer
+from mitosheet.saved_analyses.upgrade import STEP_UPGRADES_FUNCTION_MAPPING_NEW_FORMAT
+from mitosheet.step_performers.replace import ReplaceStepPerformer
 
 def check_step(
         step_performer: Type[StepPerformer], 
@@ -117,7 +121,7 @@ def test_params_static():
 
     check_step(
         MergeStepPerformer,
-        4,
+        5,
         'merge'
     )
 
@@ -138,7 +142,6 @@ def test_params_static():
         2,
         'sort'
     )
-
 
     check_step(
         ChangeColumnDtypeStepPerformer,
@@ -292,13 +295,13 @@ def test_params_static():
 
     check_step(
         ExportToFileStepPerformer,
-        1,
+        2,
         'export_to_file'
     )
 
     check_step(
         SnowflakeImportStepPerformer,
-        1,
+        3,
         'snowflake_import'
     )
 
@@ -314,4 +317,32 @@ def test_params_static():
         'column_headers_transform'
     )
 
-    assert len(STEP_PERFORMERS) == 38
+    check_step(
+        UserDefinedImportStepPerformer,
+        1,
+        'user_defined_import'
+    )
+
+    check_step(
+        UserDefinedEditStepPerformer,
+        1,
+        'user_defined_edit'
+    )
+
+    check_step(
+        ReplaceStepPerformer,
+        1,
+        'replace'
+    )
+
+    assert len(STEP_PERFORMERS) == 41
+
+
+def test_upgraders_bump_step_number():
+    for step_type, upgrader_dict in STEP_UPGRADES_FUNCTION_MAPPING_NEW_FORMAT.items():
+        # Skip old steps we don't have anymore
+        if step_type == 'change_column_format':
+            continue
+    
+        step_performer = [step_performer for step_performer in STEP_PERFORMERS if step_performer.step_type() == step_type][0]
+        assert step_performer.step_version() == max(upgrader_dict) + 1

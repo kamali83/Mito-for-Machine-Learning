@@ -15,6 +15,7 @@ continous integration
 import pandas as pd
 import numpy as np
 from typing import TYPE_CHECKING, Dict, List, Optional, Union, Tuple, Any
+from collections import OrderedDict
 
 GraphID = str
 ColumnID = str
@@ -34,10 +35,13 @@ if TYPE_CHECKING:
     MitoWidgetType = MitoBackend
     from mitosheet.state import State
     StateType = State
+    from mitosheet.step import Step
+    StepType = Step
 else:
     StepsManagerType = Any
     MitoWidgetType = Any
     StateType = Any
+    StepType = Any
 
 IndexType = Union[str, int, bool, float]
 
@@ -91,9 +95,39 @@ MitoSafeSnowflakeConnection = Optional[SnowflakeConnection]
 FORMULA_ENTIRE_COLUMN_TYPE = 'entire_column'
 FORMULA_SPECIFIC_INDEX_LABELS_TYPE = 'specific_index_labels'
 
+# The constants used in the filter step itself as filter conditions
+# NOTE: these must be unique (e.g. no repeating names for different types)
+FC_EMPTY = "empty"
+FC_NOT_EMPTY = "not_empty"
+FC_LEAST_FREQUENT = "least_frequent"
+FC_MOST_FREQUENT = "most_frequent"
 
-ParamName = str
-ParamValue = str
+FC_BOOLEAN_IS_TRUE = "boolean_is_true"
+FC_BOOLEAN_IS_FALSE = "boolean_is_false"
+
+FC_STRING_CONTAINS = "contains"
+FC_STRING_DOES_NOT_CONTAIN = "string_does_not_contain"
+FC_STRING_EXACTLY = "string_exactly"
+FC_STRING_NOT_EXACTLY = "string_not_exactly"
+FC_STRING_STARTS_WITH = "string_starts_with"
+FC_STRING_ENDS_WITH = "string_ends_with"
+FC_STRING_CONTAINS_CASE_INSENSITIVE = "string_contains_case_insensitive"
+
+FC_NUMBER_EXACTLY = "number_exactly"
+FC_NUMBER_NOT_EXACTLY = "number_not_exactly"
+FC_NUMBER_GREATER = "greater"
+FC_NUMBER_GREATER_THAN_OR_EQUAL = "greater_than_or_equal"
+FC_NUMBER_LESS = "less"
+FC_NUMBER_LESS_THAN_OR_EQUAL = "less_than_or_equal"
+FC_NUMBER_LOWEST = 'number_lowest'
+FC_NUMBER_HIGHEST = 'number_highest'
+
+FC_DATETIME_EXACTLY = "datetime_exactly"
+FC_DATETIME_NOT_EXACTLY = "datetime_not_exactly"
+FC_DATETIME_GREATER = "datetime_greater"
+FC_DATETIME_GREATER_THAN_OR_EQUAL = "datetime_greater_than_or_equal"
+FC_DATETIME_LESS = "datetime_less"
+FC_DATETIME_LESS_THAN_OR_EQUAL = "datetime_less_than_or_equal"
 
 import sys
 if sys.version_info[:3] > (3, 8, 0):
@@ -170,6 +204,7 @@ if sys.version_info[:3] > (3, 8, 0):
 
     class ColumnHeaderWithFilter(TypedDict):
         column_header: ColumnHeader
+        column_dtype: str
         filter: Filter
 
     class ColumnIDWithPivotTransform(TypedDict):
@@ -208,12 +243,14 @@ if sys.version_info[:3] > (3, 8, 0):
         account: str
 
     class SnowflakeTableLocationAndWarehouseOptional(TypedDict):
+        role: Optional[str]
         warehouse: Optional[str] 
         database: Optional[str]
         schema: Optional[str]
         table_or_view: Optional[str] 
 
     class SnowflakeTableLocationAndWarehouse(TypedDict):
+        role: str
         warehouse: str
         database: str
         schema: str
@@ -229,14 +266,14 @@ if sys.version_info[:3] > (3, 8, 0):
         MITO_CONFIG_CODE_SNIPPETS_SUPPORT_EMAIL: Optional[str]
 
     class RawParserMatch(TypedDict):
-        type: Literal['{HEADER}', '{INDEX}']
+        type: Literal['{HEADER}', '{INDEX}', '{SHEET}']
         substring_range: ParserMatchSubstringRange
         unparsed: str
         parsed: Any
         row_offset: RowOffset
 
     class ParserMatch(TypedDict):
-        type: Literal['{HEADER}', '{HEADER}{INDEX}', '{HEADER}:{HEADER}', '{HEADER}{INDEX}:{HEADER}{INDEX}']
+        type: Literal['{HEADER}', '{HEADER}{INDEX}', '{HEADER}:{HEADER}', '{HEADER}{INDEX}:{HEADER}{INDEX}', '{SHEET}!{HEADER}:{HEADER}']
         substring_range: ParserMatchSubstringRange
         unparsed: str
         parsed: Any
@@ -254,6 +291,10 @@ if sys.version_info[:3] > (3, 8, 0):
     class FrontendFormulaHeaderReference(TypedDict):
         type: Literal['{HEADER}']
         display_column_header: str
+
+    class FrontendFormulaSheetReference(TypedDict):
+        type: Literal['{SHEET}']
+        display_sheet_name: str
 
     class FormulaLocationEntireColumn(TypedDict):
         type: Literal['entire_column']
@@ -291,10 +332,87 @@ if sys.version_info[:3] > (3, 8, 0):
         modified_dataframes_recons: Dict[str, ModifiedDataframeReconData]
         prints: str
 
+    ParamName = str
+    # NOTE: these cannot be changed, as they are part of the public interface, They are exposed through code-options
+    # function param specification - where you can pass the param subtype, to automatically generate params for all 
+    # of that subtype
+    ParamType = Literal[
+        'import',
+        'export'
+    ]
+    ParamSubtype = Literal[
+        'import_dataframe',
+        'file_name_export_excel',
+        'file_name_export_csv',
+        'file_name_import_excel',
+        'file_name_import_csv',
+        'all' # This represents all of the above
+    ]
+    ParamValue = str
+
+    # For streamlit applications, when we want to display the parameters to the user, 
+    # we need to know various metadata about the parameter
+    class ParamMetadata(TypedDict):
+        type: ParamType
+        subtype: ParamSubtype
+        required: bool
+        name: str
+        original_value: Optional[str]
+
+    # You can either pass in: 'all', which will generate all the params for the given subtype
+    # Or you can pass in a list of the param subtypes you want to parameterize
+    # Or a dictionary that maps the starting param value to the new param name, which will 
+    # parameterize that specific param
+    CodeOptionsFunctionParams = Union[OrderedDict, ParamSubtype, List[ParamSubtype]]
+
     class CodeOptions(TypedDict):
         as_function: bool
+        call_function: bool
         function_name: str
-        function_params: Dict[ParamName, ParamValue]
+        function_params: CodeOptionsFunctionParams # type: ignore
+
+        # The params below become optional. Typing them is hard, so use care when accessing them
+        import_custom_python_code: bool
+
+    class ColumnDefinitionConditionalFormats(TypedDict):
+        filters: List[Filter]
+        background_color: str
+        font_color: str
+
+    class ColumnDefinintion(TypedDict):
+        columns: List[ColumnHeader]
+        conditional_formats: List[ColumnDefinitionConditionalFormats]
+
+    ColumnDefinitions = List[ColumnDefinintion]
+
+    DefaultEditingMode = Literal['cell', 'column']
+
+    UserDefinedFunctionParamType = Literal['any', 'str', 'int', 'float', 'bool', 'DataFrame', 'ColumnHeader', 'List[int]', 'Dict[str, str]']
+
+    class MitoTheme(TypedDict):
+        primaryColor: str
+        backgroundColor: str
+        secondaryBackgroundColor: str
+        textColor: str
+
+    class MitoFrontendSelection(TypedDict):
+        startingRowIndex: int
+        endingRowIndex: int
+        startingColumnIndex: int
+        endingColumnIndex: int
+
+    class MitoFrontendIndexAndSelections(TypedDict):
+        selectedDataframeIndex: int
+        selections: List[MitoFrontendSelection]
+
+    class OverwriteSheetIndexParams(TypedDict):
+        sheet_index_to_overwrite: int
+        attempt_to_save_filter_metadata: bool
+
+    class ExecuteThroughTranspileNewDataframeParams(TypedDict):
+        new_df_names: List[str]
+        df_source: str
+        overwrite: Optional[OverwriteSheetIndexParams]
 
 else:
     Filter = Any #type: ignore
@@ -319,6 +437,7 @@ else:
     FrontendFormulaString = Any # type:ignore
     FrontendFormulaHeaderIndexReference = Any # type:ignore
     FrontendFormulaHeaderReference = Any # type:ignore
+    FrontendFormulaSheetReference = Any # type:ignore
     FormulaLocationEntireColumn = Any # type:ignore
     FormulaLocationToSpecificIndexLabels = Any # type:ignore
     Selection = Any # type:ignore
@@ -327,9 +446,28 @@ else:
     ModifiedDataframeReconData = Any # type: ignore
     AITransformFrontendResult = Any # type: ignore
     CodeOptions = Any # type: ignore
+    UserDefinedImporterParamType = Any # type: ignore
+    OverwriteSheetIndexParams = Any # type: ignore
+    ExecuteThroughTranspileNewDataframeParams = Any # type: ignore
+    UserDefinedFunctionParamType = Any # type: ignore
+    MitoTheme = Any # type: ignore
+    MitoFrontendSelection = Any # type: ignore
+    MitoFrontendIndexAndSelections = Any # type: ignore
+    ColumnDefinitionConditionalFormats = Any # type: ignore
+    ColumnDefinintion = Any # type: ignore
+    ColumnDefinitions = Any # type: ignore
+    DefaultEditingMode = Any # type: ignore
+
+    ParamName = str # type: ignore
+    ParamType = str # type: ignore
+    ParamSubtype = str # type: ignore
+    ParamValue = str # type: ignore
+    ParamMetadata = Any # type: ignore
+
+    CodeOptionsFunctionParams = Any # type: ignore
 
 
-FrontendFormulaPart = Union[FrontendFormulaString, FrontendFormulaHeaderIndexReference, FrontendFormulaHeaderReference]
+FrontendFormulaPart = Union[FrontendFormulaString, FrontendFormulaHeaderIndexReference, FrontendFormulaHeaderReference, FrontendFormulaSheetReference]
 FrontendFormula = List[FrontendFormulaPart]
 
 FormulaAppliedToType = Union[FormulaLocationEntireColumn, FormulaLocationToSpecificIndexLabels]

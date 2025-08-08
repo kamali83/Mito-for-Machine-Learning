@@ -11,7 +11,7 @@ this folder for more details on our approach to private telemetry.
 
 from typing import Any, Dict, Optional
 from mitosheet.parser import parse_formula
-from mitosheet.telemetry.private_params_map import LOG_PARAMS_FORMULAS, LOG_PARAMS_MAP_KEYS_TO_MAKE_PRIVATE, LOG_PARAMS_TO_LINEARIZE, LOG_PARAMS_PUBLIC
+from mitosheet.telemetry.private_params_map import LOG_PARAMS_FORMULAS, LOG_PARAMS_LENGTH_FIRST_ELEMENT, LOG_PARAMS_MAP_KEYS_TO_MAKE_PRIVATE, LOG_PARAMS_TO_LINEARIZE, LOG_PARAMS_PUBLIC
 from mitosheet.types import StepsManagerType
 from mitosheet.user.db import get_user_field
 from mitosheet.user.schemas import UJ_USER_SALT
@@ -58,20 +58,24 @@ def anonymize_formula(formula: str, sheet_index: int, steps_manager: Optional[St
         return anonymize_as_string(formula)
 
     # We just input a random address, as we don't use it
-    _, _, column_header_depedencies, index_label_dependencies = parse_formula(
-        formula, 
-        'A', 
-        '0',
-        {'type': 'entire_column'},
-        steps_manager.dfs[sheet_index],
-        throw_errors=False
-    )
-    
-    for dependency in column_header_depedencies:
-        formula = formula.replace(str(dependency), anonymize_as_string(dependency))
-    for index_label in index_label_dependencies:
-        formula = formula.replace(str(index_label), f"I[{anonymize_as_string(index_label)}]") # Tag with an I so we know it's an index
-    
+    try:
+        _, _, column_header_depedencies, index_label_dependencies = parse_formula(
+            formula, 
+            'A', 
+            '0',
+            {'type': 'entire_column'},
+            steps_manager.curr_step.dfs,
+            steps_manager.curr_step.df_names,
+            sheet_index
+        )
+        
+        for dependency in column_header_depedencies:
+            formula = formula.replace(str(dependency), anonymize_as_string(dependency))
+        for index_label in index_label_dependencies:
+            formula = formula.replace(str(index_label), f"I[{anonymize_as_string(index_label)}]") # Tag with an I so we know it's an index
+    except Exception as e:
+        # If the formula is invalid, we just return an error string to preserve privacy
+        formula = f'Error parsing formula.'
     return formula
 
 def anonymize_object(obj: Any, anonymize_key: bool=False) -> Any:
@@ -114,6 +118,8 @@ def get_final_private_params_for_single_kv(key: str, value: Any, params: Dict[st
 
     if key in LOG_PARAMS_PUBLIC:
         private_params[key] = value
+    elif key in LOG_PARAMS_LENGTH_FIRST_ELEMENT:
+        private_params[key] = len(value[0]) if value else 0
     elif key in LOG_PARAMS_FORMULAS:
         private_params[key] = anonymize_formula(value, params['sheet_index'], steps_manager)
     else:

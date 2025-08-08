@@ -8,13 +8,11 @@
     /* Give it absolute positioning so the column selecting popup can appear on top of it */
     position: relative;
 
-    /* Set standard taskpane color */ 
-    color: var(--mito-legacy-gray);
-    /* We have to set the background, as the taskpane turns black on fullscreen for some reason */
-    background-color: white;
+    color: var(--mito-text);
+    background-color: var(--mito-background);
 
     /* Stylize border of box, which we only need on the top so we don't double up */ 
-    border-top: 1px solid var(--mito-border);
+    border-top: 1px solid var(--mito-text-light);
     
     box-sizing: border-box;
 }
@@ -33,7 +31,6 @@
     display: flex;
     flex-grow: 1;
 
-    /* Add standard spacing around the entire taskpane */
     padding: 5px 10px;
 }
 
@@ -48,11 +45,21 @@
     flex-direction: column;
     justify-content: space-between;
 
-    border-left: 1px solid var(--mito-border);
+    border-left: 1px solid var(--mito-text-light);
     width: 300px;
     min-width: 300px;
     height: 100%;
     box-sizing: border-box;
+}
+
+.gtitle-highlighted .g-gtitle,
+.xtitle-highlighted .g-xtitle,
+.ytitle-highlighted .g-ytitle,
+.g-gtitle:hover,
+.g-xtitle:hover,
+.g-ytitle:hover {
+    cursor: pointer;
+    outline: 1px solid var(--mito-medium-gray)
 }
 
 .graph-sidebar-toolbar-content-container {
@@ -63,17 +70,18 @@
         Make sure that content doesn't get cutoff by the graph tabs.
         Must be the same height as the height of the tabs defined .control-panel-taskpane-tab
     */
-    height: calc(100% - 30px);
     width: 300px;
     
     padding-top: 5px;
     padding-right: 5px; 
     padding-left: 5px;
     box-sizing: border-box;
+
+    height: 100%;
+    overflow-y: scroll;
 }
 
 .graph-sidebar-toolbar-content {
-    height: 90%;
     padding-right: 10px; /* Extra padding on the right to make room for the scrollbar */
     overflow-y: scroll;
 
@@ -96,8 +104,46 @@
     text-align: center;
 }
 
+.graph-element-popup-div-caret {
+    content: "";
+    display: block;
+    height: 10px;
+    width: 10px;
+    right: 50%;
+    margin-left: 0;
+    margin-top: -5px;
+    background: var(--mito-highlight);
+    position: absolute;
+    top: 0;
+    -webkit-transform: rotate(45deg);
+    -moz-transform: rotate(45deg);
+    -ms-transform: rotate(45deg);
+    -o-transform: rotate(45deg);
+    transform: rotate(45deg);
+}
+
+.graph-element-popup-div-caret-below-left .graph-element-popup-div-caret {
+    top: 100%;
+    left: 12px;
+}
+
+.graph-element-popup-div-caret-below-centered .graph-element-popup-div-caret {
+    top: 100%;
+    left: 70px;
+}
+
+.graph-element-popup-div-caret-above .graph-element-popup-div-caret {
+    top: 0;
+}
+
+.graph-element-popup-div {
+    padding: 3px;
+    background: var(--mito-highlight);
+    border-radius: 3px;
+}
+
 .popup-text-div {
-  color: #8d8d8d;
+  color: var(--mito-text-medium);
 }
 
 .graph-sidebar-tab-container {

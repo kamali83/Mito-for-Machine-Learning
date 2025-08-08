@@ -10,12 +10,13 @@ import pandas as pd
 
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.state import State
-from mitosheet.transpiler.transpile_utils import column_header_to_transpiled_code
+from mitosheet.transpiler.transpile_utils import get_column_header_as_transpiled_code
+from mitosheet.types import ParamSubtype, ParamType, ParamValue
 from mitosheet.utils import is_prev_version
 
 # Note: These defaults must be the same as the pandas.read_csv defaults
 DEFAULT_ENCODING = 'utf-8'
-DEFAULT_DELIMETER = ','
+DEFAULT_DELIMITER = ','
 DEFAULT_DECIMAL = '.'
 DEFAULT_SKIPROWS = 0
 DEFAULT_ERROR_BAD_LINES = True
@@ -25,7 +26,7 @@ def get_read_csv_params(delimeter: str, encoding: str, decimal: Optional[str], s
 
     if encoding != DEFAULT_ENCODING:
         params['encoding'] = encoding
-    if delimeter != DEFAULT_DELIMETER:
+    if delimeter != DEFAULT_DELIMITER:
         params['sep'] = delimeter
     if decimal is not None and decimal != DEFAULT_DECIMAL: 
         params['decimal'] = decimal
@@ -57,9 +58,9 @@ def generate_read_csv_code(
     """
 
     params = get_read_csv_params(delimeter, encoding, decimal=decimal, skiprows=skiprows, error_bad_lines=error_bad_lines)
-    params_string = ', '.join(f'{key}={column_header_to_transpiled_code(value)}' for key, value in params.items())
+    params_string = ', '.join(f'{key}={get_column_header_as_transpiled_code(value)}' for key, value in params.items())
 
-    transpiled_file_path = 'r' + column_header_to_transpiled_code(file_name) if not file_name_is_variable else file_name
+    transpiled_file_path = 'r' + get_column_header_as_transpiled_code(file_name) if not file_name_is_variable else file_name
 
     return f'{df_name} = pd.read_csv({transpiled_file_path}{", " if len(params_string) > 0 else ""}{params_string})'
 
@@ -67,14 +68,15 @@ def generate_read_csv_code(
 class SimpleImportCodeChunk(CodeChunk):
 
     
-    def __init__(self, prev_state: State, post_state: State, file_names: List[str], file_delimeters: List[str], file_encodings: List[str], file_decimals: List[str], file_skiprows: List[int], file_error_bad_lines: List[bool]):
-        super().__init__(prev_state, post_state)
+    def __init__(self, prev_state: State, file_names: List[str], file_delimeters: List[str], file_encodings: List[str], file_decimals: List[str], file_skiprows: List[int], file_error_bad_lines: List[bool], new_df_names: List[str]):
+        super().__init__(prev_state)
         self.file_names = file_names
         self.file_delimeters = file_delimeters
         self.file_encodings = file_encodings
         self.file_decimals = file_decimals
         self.file_skiprows = file_skiprows
         self.file_error_bad_lines = file_error_bad_lines
+        self.new_df_names = new_df_names
 
     def get_display_name(self) -> str:
         return 'Imported'
@@ -88,7 +90,7 @@ class SimpleImportCodeChunk(CodeChunk):
         code = []
 
         index = 0
-        for file_name, df_name in zip(self.file_names, self.post_state.df_names[len(self.post_state.df_names) - len(self.file_names):]):
+        for file_name, df_name in zip(self.file_names, self.new_df_names):
 
             delimeter = self.file_delimeters[index]
             encoding = self.file_encodings[index]
@@ -105,7 +107,7 @@ class SimpleImportCodeChunk(CodeChunk):
         return code, ['import pandas as pd']
 
     def get_created_sheet_indexes(self) -> List[int]:
-        return [i for i in range(len(self.post_state.dfs) - len(self.file_names), len(self.post_state.dfs))]
+        return [i for i in range(len(self.prev_state.dfs), len(self.prev_state.dfs) + len(self.new_df_names))]
 
     def _combine_right_simple_import(self, other_code_chunk: "SimpleImportCodeChunk") -> Optional["CodeChunk"]:
         # We can easily combine simple imports, so we do so
@@ -115,16 +117,17 @@ class SimpleImportCodeChunk(CodeChunk):
         new_file_decimals = self.file_decimals + other_code_chunk.file_decimals
         new_file_skiprows = self.file_skiprows + other_code_chunk.file_skiprows
         new_error_bad_lines = self.file_error_bad_lines + other_code_chunk.file_error_bad_lines
+        new_df_names = self.new_df_names + other_code_chunk.new_df_names
 
         return SimpleImportCodeChunk(
             self.prev_state,
-            other_code_chunk.post_state,
             file_names,
             new_file_delimeters,
             new_file_encodings,
             new_file_decimals,
             new_file_skiprows,
-            new_error_bad_lines
+            new_error_bad_lines,
+            new_df_names
         )
 
     def combine_right(self, other_code_chunk: "CodeChunk") -> Optional["CodeChunk"]:
@@ -133,5 +136,11 @@ class SimpleImportCodeChunk(CodeChunk):
 
         return None
     
-    def get_parameterizable_params(self) -> List[Tuple[str, str]]:
-        return list(zip(map(lambda x: f"r{column_header_to_transpiled_code(x)}", self.file_names), ['file_name'] * len(self.file_names)))
+    def get_parameterizable_params(self) -> List[Tuple[ParamValue, ParamType, ParamSubtype]]:
+        return list(
+            zip(
+                map(lambda x: f"r{get_column_header_as_transpiled_code(x)}", self.file_names), 
+                ['import'] * len(self.file_names),
+                ['file_name_import_csv'] * len(self.file_names),
+            )
+        )

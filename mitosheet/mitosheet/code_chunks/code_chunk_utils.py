@@ -7,7 +7,6 @@
 
 from copy import copy
 from typing import TYPE_CHECKING, List, Optional, Any, Type
-
 from mitosheet.code_chunks.code_chunk import CodeChunk
 from mitosheet.code_chunks.step_performers.column_steps.delete_column_code_chunk import DeleteColumnsCodeChunk
 from mitosheet.code_chunks.step_performers.filter_code_chunk import FilterCodeChunk
@@ -39,7 +38,6 @@ def get_code_chunks(all_steps: List[Step], optimize: bool=True) -> List[CodeChun
 
         all_code_chunks.extend(step.step_performer.transpile(
             step.prev_state, # type: ignore
-            step.post_state, # type: ignore
             step.params,
             step.execution_data,
         ))
@@ -83,7 +81,6 @@ def get_right_combine_with_column_delete_code_chunk(
         if isinstance(code_chunk, invalid_code_chunk_type):
             raise Exception("Code chunk of this type is not valid for right combine with delete", CANNOT_RIGHT_COMBINE_WITH_DELETE_COLUMNS)
 
-
     # If the sheet indexes don't match, bail
     if code_chunk.__dict__[sheet_index_key] != delete_columns_code_chunk.sheet_index:
         return None
@@ -97,7 +94,6 @@ def get_right_combine_with_column_delete_code_chunk(
 
         return DeleteColumnsCodeChunk(
             code_chunk.prev_state,
-            delete_columns_code_chunk.post_state,
             delete_columns_code_chunk.sheet_index,
             delete_columns_code_chunk.column_ids
         )

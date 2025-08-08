@@ -8,15 +8,19 @@ import json
 import random
 import string
 from copy import copy, deepcopy
-from typing import Any, Collection, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
 
 import pandas as pd
+from mitosheet.api.get_parameterizable_params import get_parameterizable_params_metadata
+from mitosheet.api.get_path_contents import get_path_parts
 
-from mitosheet.data_in_mito import DataTypeInMito, get_data_type_in_mito
 from mitosheet.enterprise.mito_config import MitoConfig
+from mitosheet.enterprise.telemetry.mito_log_uploader import MitoLogUploader
 from mitosheet.experiments.experiment_utils import get_current_experiment
+from mitosheet.step_performers.column_steps.set_column_formula import get_user_defined_sheet_function_objects
 from mitosheet.step_performers.import_steps.dataframe_import import DataframeImportStepPerformer
 from mitosheet.step_performers.import_steps.excel_range_import import ExcelRangeImportStepPerformer
+from mitosheet.step_performers.user_defined_import import UserDefinedImportStepPerformer
 from mitosheet.telemetry.telemetry_utils import log
 from mitosheet.preprocessing import PREPROCESS_STEP_PERFORMERS
 from mitosheet.saved_analyses.save_utils import get_analysis_exists
@@ -31,11 +35,12 @@ from mitosheet.step_performers.import_steps.snowflake_import import \
     SnowflakeImportStepPerformer
 from mitosheet.transpiler.transpile import transpile
 from mitosheet.transpiler.transpile_utils import get_default_code_options
-from mitosheet.types import CodeOptions
+from mitosheet.types import CodeOptions, ColumnDefinintion, ColumnDefinitions, DefaultEditingMode, MitoTheme, ParamMetadata
 from mitosheet.updates import UPDATES
-from mitosheet.user.utils import is_pro, is_running_test
-from mitosheet.utils import (NpEncoder, dfs_to_array_for_json, get_new_id,
-                             is_default_df_names)
+from mitosheet.user.utils import is_enterprise, is_pro, is_running_test
+from mitosheet.utils import NpEncoder, dfs_to_array_for_json, get_default_df_formats, get_new_id, is_default_df_names
+from mitosheet.step_performers.utils.user_defined_function_utils import get_user_defined_importers_for_frontend, get_user_defined_editors_for_frontend
+from mitosheet.step_performers.utils.user_defined_function_utils import validate_and_wrap_sheet_functions, validate_user_defined_editors
 
 def get_step_indexes_to_skip(step_list: List[Step]) -> Set[int]:
     """
@@ -90,8 +95,10 @@ def execute_step_list_from_index(
         new_step = Step(step.step_type, step.step_id, step.params)
 
         # Set the previous state of the new step, and then update
-        # what the last valid step is
-        new_step.set_prev_state_and_execute(last_valid_step.final_defined_state)
+        # what the last valid step is. Note that we find the actually
+        # executed steps before passing them
+        non_skipped_steps = [step for index, step in enumerate(new_step_list) if index not in step_indexes_to_skip]
+        new_step.set_prev_state_and_execute(last_valid_step.final_defined_state, non_skipped_steps)
         last_valid_step = new_step
 
         new_step_list.append(new_step)
@@ -169,7 +176,22 @@ class StepsManager:
     and parameters stay the same and are append-only.
     """
 
-    def __init__(self, args: Collection[Union[pd.DataFrame, str]], mito_config: MitoConfig, analysis_to_replay: Optional[str]=None):
+    def __init__(
+            self, 
+            args: Collection[Union[pd.DataFrame, str, None]], 
+            mito_config: MitoConfig, 
+            mito_log_uploader: Optional[MitoLogUploader]=None,
+            analysis_to_replay: Optional[str]=None,
+            import_folder: Optional[str]=None,
+            user_defined_functions: Optional[List[Callable]]=None,
+            user_defined_importers: Optional[List[Callable]]=None,
+            user_defined_editors: Optional[List[Callable]]=None,
+            code_options: Optional[CodeOptions]=None,
+            column_definitions: Optional[List[ColumnDefinitions]]=None,
+            default_editing_mode: Optional[DefaultEditingMode]=None,
+            theme: Optional[MitoTheme]=None,
+            input_cell_execution_count: Optional[int]=None,
+        ):
         """
         When initalizing the StepsManager, we also do preprocessing
         of the arguments that were passed to the mitosheet.
@@ -177,6 +199,7 @@ class StepsManager:
         All preprocessing can be found in mitosheet/preprocessing, and each of
         the transformations are applied before the data is considered imported.
         """
+
         # We just randomly generate analysis names as a string of 10 letters
         self.analysis_name = 'id-' + ''.join(random.choice(string.ascii_lowercase) for _ in range(10))
 
@@ -184,10 +207,15 @@ class StepsManager:
         # is such an analysis
         self.analysis_to_replay = analysis_to_replay
         self.analysis_to_replay_exists = get_analysis_exists(analysis_to_replay)
+        self.input_cell_execution_count = input_cell_execution_count
+
+        # The import folder is the folder that users have the right to import files from. 
+        # If this is set, then we should never let users view or access files that are not
+        # inside this folder
+        self.import_folder = import_folder
 
         # The args are a tuple of dataframes or strings, and we start by making them
         # into a list, and making copies of them for safe keeping
-        self.original_args_raw_strings: List[str] = []
         self.original_args = [
             arg.copy(deep=True) if isinstance(arg, pd.DataFrame) else deepcopy(arg)
             for arg in args
@@ -196,15 +224,64 @@ class StepsManager:
         # Then, we go through the process of actually preprocessing the args
         # saving any data that we need to transpilate it later this
         self.preprocess_execution_data = {}
-        for preprocess_step_performers in PREPROCESS_STEP_PERFORMERS:
-            args, execution_data = preprocess_step_performers.execute(args)
+        df_names = None
+        for preprocess_step_performer in PREPROCESS_STEP_PERFORMERS:
+            args, df_names, execution_data = preprocess_step_performer.execute(args)
             self.preprocess_execution_data[
-                preprocess_step_performers.preprocess_step_type()
-            ] = execution_data
+                preprocess_step_performer.preprocess_step_type()
+            ] = execution_data    
 
+        # We set the original_args_raw_strings. If we later have an args update, then these
+        # are overwritten by the args update (and are actually correct). But since we don't 
+        # always have an args update, this is the best we can do at this point in time. Notably, 
+        # these are required to be set for transpiling arguments
+        self.original_args_raw_strings: List[str] = []
+        for index, arg in enumerate(self.original_args):
+            if isinstance(arg, str):
+                self.original_args_raw_strings.append(f'"{arg}"')
+            elif df_names is not None and len(df_names) > index:
+                self.original_args_raw_strings.append(df_names[index])
+            else:
+                self.original_args_raw_strings.append('')
+
+        # Then, we check user defined functions. Check them for validity, and wrap them in the correct wrappers,
+        self.user_defined_functions = validate_and_wrap_sheet_functions(user_defined_functions) 
+
+        # We also do some checks for the user_defined_importers
+        self.user_defined_importers = user_defined_importers
+        if not is_running_test() and not is_enterprise() and self.user_defined_importers is not None and len(self.user_defined_importers) > 0:
+            raise ValueError("importers are only supported in the enterprise version of Mito. See Mito plans https://www.trymito.io/plans")
+        
+        self.user_defined_editors = validate_user_defined_editors(user_defined_editors)
+        if not is_running_test() and not is_enterprise() and self.user_defined_editors is not None and len(self.user_defined_editors) > 0:
+            raise ValueError("editors are only supported in the enterprise version of Mito. See Mito plans https://www.trymito.io/plans")
+        
+        if not is_running_test() and not is_pro() and column_definitions is not None:
+            raise ValueError("column definitions are only supported in the enterprise version of Mito. See Mito plans https://www.trymito.io/plans")
+    
+        if not is_running_test() and not is_pro() and default_editing_mode is not None:
+            raise ValueError(f'Setting default_editing_mode is only supported in the enterprise version of Mito. See Mito plans https://www.trymito.io/plans')
+
+        # The version of the public interface used by this analysis
+        self.public_interface_version = 3
+
+        df_formats = get_default_df_formats(column_definitions, list(args))
+        
         # Then we initialize the analysis with just a simple initialize step
         self.steps_including_skipped: List[Step] = [
-            Step("initialize", "initialize", {}, None, State(args), {})
+            Step(
+                "initialize", "initialize", {}, None, 
+                State(
+                    args, 
+                    self.public_interface_version,
+                    df_names=df_names,
+                    user_defined_functions=self.user_defined_functions, 
+                    user_defined_importers=self.user_defined_importers,
+                    user_defined_editors=self.user_defined_editors,
+                    df_formats=df_formats
+                ), 
+                {}
+            )
         ]
 
         """
@@ -265,12 +342,19 @@ class StepsManager:
         # We store the mito_config variables here so that we can use them in the api
         self.mito_config = mito_config
 
-        # The version of the public interface used by this analysis
-        self.public_interface_version = 3
+        # Store the mito_log_uploader
+        self.mito_log_uploader = mito_log_uploader
 
-        # The options for the transpiled code. For now, we just store if it should
-        # be a function, which we default to False
-        self.code_options: CodeOptions = get_default_code_options(self.analysis_name)
+        # The options for the transpiled code. The user can optionally pass these 
+        # in, but if they don't, we use the default options
+        # We also do some checks for the user_defined_importers
+        if not is_running_test() and not is_enterprise() and code_options is not None and len(code_options) > 0:
+            raise ValueError("code_options are only supported in the enterprise version of Mito. See Mito plans https://www.trymito.io/plans")
+
+        self.code_options: CodeOptions = get_default_code_options(self.analysis_name) if code_options is None else code_options
+
+        self.theme = theme
+        self.default_apply_formula_to_column = False if default_editing_mode == 'cell' else True
 
     @property
     def curr_step(self) -> Step:
@@ -283,10 +367,6 @@ class StepsManager:
     @property
     def dfs(self) -> List[pd.DataFrame]:
         return self.steps_including_skipped[self.curr_step_idx].dfs
-
-    @property
-    def data_type_in_mito(self) -> DataTypeInMito:
-        return get_data_type_in_mito(self.dfs)
 
     @property
     def sheet_data_json(self) -> str:
@@ -325,16 +405,16 @@ class StepsManager:
         return json.dumps(
             {
                 "analysisName": self.analysis_name,
+                "inputCellExecutionCount": self.input_cell_execution_count,
                 "publicInterfaceVersion": self.public_interface_version,
                 "analysisToReplay": {
                     'analysisName': self.analysis_to_replay,
                     'existsOnDisk': self.analysis_to_replay_exists,
                 } if self.analysis_to_replay is not None else None,
-                "code": transpile(self, optimize=(is_pro() or is_running_test())),
+                "code": self.code(),
                 "stepSummaryList": self.step_summary_list,
                 "currStepIdx": self.curr_step_idx,
-                "dataTypeInTool": self.data_type_in_mito.value,
-                "graphDataDict": self.curr_step.graph_data_dict,
+                "graphDataArray": self.curr_step.graph_data_array,
                 'updateEventCount': self.update_event_count,
                 'undoCount': self.undo_count,
                 'redoCount': self.redo_count,
@@ -342,6 +422,15 @@ class StepsManager:
                 'lastResult': self.curr_step.execution_data['result'] if 'result' in self.curr_step.execution_data else None,
                 'experiment': self.experiment,
                 'codeOptions': self.code_options,
+                'userDefinedFunctions': get_user_defined_sheet_function_objects(self.curr_step.post_state),
+                'userDefinedImporters': get_user_defined_importers_for_frontend(self.curr_step.post_state),
+                'userDefinedEdits': get_user_defined_editors_for_frontend(self.curr_step.post_state),
+                "importFolderData": {
+                    'path': self.import_folder,
+                    'pathParts': get_path_parts(self.import_folder)
+                } if self.import_folder is not None else None,
+                "theme": self.theme,
+                "defaultApplyFormulaToColumn": self.default_apply_formula_to_column
             },
             cls=NpEncoder
         )
@@ -376,7 +465,6 @@ class StepsManager:
             # rely on getting data out of them is to label the steps correctly
             code_chunks = step.step_performer.transpile(
                 step.prev_state, # type: ignore
-                step.post_state, # type: ignore
                 step.params,
                 step.execution_data,
             )
@@ -394,6 +482,33 @@ class StepsManager:
             )
 
         return step_summary_list
+    
+    def code(self) -> List[str]:
+        return transpile(self, optimize=True)
+    
+    @property
+    def fully_parameterized_function(self) -> str:
+        """
+        Returns the fully parameterized function string. This is used for
+        cases where we want to get the function string regardless of the 
+        code options the user provided. 
+        """
+        return '\n'.join(transpile(
+            self,
+            add_comments=False,
+            optimize=True,
+            code_options_override={
+                'import_custom_python_code': True,
+                'as_function': True,
+                'call_function': False,
+                'function_name': self.code_options.get('function_name', 'automate'),
+                'function_params': 'all'
+            }
+        ))
+    
+    @property
+    def param_metadata(self) -> List[ParamMetadata]:
+        return get_parameterizable_params_metadata(self)
 
     def handle_edit_event(self, edit_event: Dict[str, Any]) -> None:
         """
@@ -408,6 +523,13 @@ class StepsManager:
         # of the fact that we don't allow previous editing currently
         if self.curr_step_idx != len(self.steps_including_skipped) - 1:
             return
+
+        # If the event included a flag to refresh the use of live updating hooks, then we
+        # increment the update_event_count. The update_event_count variable is usually used to detect
+        # redo/ undo events, but in this case we're using it to make API calls in conjunction with
+        # the useLiveUpdatingParams hook.
+        if edit_event.get('refresh_use_live_updating_hooks'):
+            self.update_event_count += 1
 
         step_performer = EVENT_TYPE_TO_STEP_PERFORMER[edit_event["type"]]
 
@@ -592,6 +714,7 @@ class StepsManager:
                 or step.step_type == DataframeImportStepPerformer.step_type()
                 or step.step_type == SnowflakeImportStepPerformer.step_type()
                 or step.step_type == ExcelRangeImportStepPerformer.step_type()
+                or step.step_type == UserDefinedImportStepPerformer.step_type()
             )
         ]
 

@@ -24,17 +24,17 @@
     justify-content: center;
 }
 
-.mito-grid-cell:hover {
-    background-color: var(--mito-very-light-purple);
+.mito-grid-cell:hover:not(.recon) {
+    background-color: var(--mito-highlight-medium);
 }
 
 /* We make selected cells look different on even and odd rows */
-.mito-grid-row-even .mito-grid-cell-selected:not(.mito-grid-cell-conditional-format-background-color) {
-    background-color: rgba(153, 102, 255, .15);
+.mito-grid-row-even .mito-grid-cell-selected:not(.mito-grid-cell-conditional-format-background-color):not(.recon) {
+    background-color: color-mix(in srgb, var(--mito-highlight) 25%, transparent);
 }
-.mito-grid-row-odd .mito-grid-cell-selected:not(.mito-grid-cell-conditional-format-background-color) {
-    background-color: rgba(153, 102, 255, 0.10);
-}
+.mito-grid-row-odd .mito-grid-cell-selected:not(.mito-grid-cell-conditional-format-background-color):not(.recon) {
+    background-color: color-mix(in srgb, var(--mito-highlight-medium) 50%, transparent);
+}   
 
 .mito-grid-cell-hidden {
     visibility: hidden;
@@ -43,4 +43,24 @@
 .right-align-number-series {
     /* Right align number series */
     text-align: right;
+}
+
+.created-recon-background-color {
+    background-color: var(--mito-recon-created-background-color);
+    color: var(--mito-recon-text-color);
+}
+
+.created-recon-background-color-dark {
+    background-color: var(--mito-recon-created-background-color-dark);
+    color: var(--mito-recon-text-color);
+}
+
+.modified-recon-background-color {
+    background-color: var(--mito-recon-modified-background-color);
+    color: var(--mito-recon-text-color);
+}
+
+.modified-recon-background-color-dark {
+    background-color: var(--mito-recon-modified-background-color-dark);
+    color: var(--mito-recon-text-color);
 }

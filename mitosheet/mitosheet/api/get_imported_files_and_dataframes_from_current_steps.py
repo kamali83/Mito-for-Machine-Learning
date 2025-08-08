@@ -15,6 +15,7 @@ from mitosheet.types import StepsManagerType
 from mitosheet.step_performers.import_steps.simple_import import SimpleImportStepPerformer
 from mitosheet.step_performers.import_steps.excel_import import ExcelImportStepPerformer
 from mitosheet.step_performers.import_steps.dataframe_import import DataframeImportStepPerformer
+from mitosheet.step_performers.user_defined_import import UserDefinedImportStepPerformer
 from mitosheet.step_performers.import_steps import is_import_step_type
 
 def get_sublist_at_index_from_optional_list(l: Optional[List[Any]], index: int) -> Optional[List[Any]]:
@@ -86,10 +87,19 @@ def get_import_data_with_single_import_list(step_type: str, params: Dict[str, An
             }
         }]
 
+    if step_type == UserDefinedImportStepPerformer.step_type():
+        return [{
+            'step_type': step_type,
+            'params': {
+                'importer': params['importer'],
+                'importer_params': params['importer_params']
+            }
+        }]
+
     return []
 
 
-def get_imported_files_and_dataframes_from_current_steps(params: Dict[str, Any], steps_manager: StepsManagerType) -> str:
+def get_imported_files_and_dataframes_from_current_steps(params: Dict[str, Any], steps_manager: StepsManagerType) -> List[Dict[str, Any]]:
     """
     Returns a list all the imported files and dataframes, and their import params. Does so by turning
     the import into a list of imports that only import a single dataframe, as this is convenient
@@ -117,7 +127,11 @@ def get_imported_files_and_dataframes_from_current_steps(params: Dict[str, Any],
             {
                 step_type: 'snowflake_import'
                 params: SnowflakeImportParams
-            }  
+            } |
+            {
+                step_type: 'user_defined_import'
+                params: UserDefinedImportParams
+            }
             )[]
         }
 	]
@@ -140,4 +154,4 @@ def get_imported_files_and_dataframes_from_current_steps(params: Dict[str, Any],
             })
 
     # Then, turn this into the output format
-    return json.dumps(import_steps_with_just_one_dataframe)
+    return import_steps_with_just_one_dataframe
